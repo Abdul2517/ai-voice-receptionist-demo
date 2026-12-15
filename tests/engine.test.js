@@ -117,4 +117,24 @@ t("bare number accepted as a time when asked", () => {
   assert(b, r.reply); assert.strictEqual(b.booking.timeLabel, slot.label);
 });
 
+t("cancelSlot frees a booked slot and ignores free ones", () => {
+  const e = createEngine({ now: NOW });
+  const day = e.calendar(3)[1];
+  const free = day.slots.find((s) => s.status === "free");
+  e.handle("book a cleaning tomorrow at " + free.label.replace(" ", "")); e.handle("Ana");
+  assert.strictEqual(e.cancelSlot(day.date, free.minutes).name, "Ana");
+  assert.strictEqual(e.calendar(3)[1].slots.find((s) => s.minutes === free.minutes).status, "free");
+  assert.strictEqual(e.cancelSlot(day.date, free.minutes), null);
+});
+
+t("click-to-book phrase starts a booking with day and time filled", () => {
+  const e = createEngine({ now: NOW });
+  const free = e.calendar(3)[2].slots.find((s) => s.status === "free");
+  const r = e.handle("I'd like to book Thursday at " + free.label);
+  assert(/Which service/.test(r.reply), r.reply);
+  e.handle("a cleaning");
+  const r2 = e.handle("Maya");
+  assert(r2.events.some((x) => x.type === "booked"), r2.reply);
+});
+
 console.log("\n" + n + " tests passed");

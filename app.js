@@ -4,11 +4,25 @@
   const $ = (id) => document.getElementById(id);
   const chat = $("chat"), input = $("input"), form = $("form"), callBtn = $("callBtn"), micBtn = $("mic");
   const statusEl = $("status"), voiceOut = $("voiceOut"), chips = $("chips");
+  const DAY_LONG = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 
-  const engine = createEngine();
-  let call = null; // { start, transcript, intents, outcome, booking }
+  let engine = createEngine();
+  let call = null; // { start, transcript, outcome, summary }
   let recognition = null;
   let listening = false;
+  let calDays = 3;
+  const logEntries = [];
+
+  /* ---------- helpers ---------- */
+  function flash(el) {
+    if (!el) return;
+    el.classList.remove("flash");
+    void el.offsetWidth; // restart the animation
+    el.classList.add("flash");
+  }
+  function scrollToEl(el) {
+    el.scrollIntoView({ behavior: "smooth", block: "center" });
+  }
 
   /* ---------- rendering ---------- */
   function addMsg(text, who) {
@@ -23,8 +37,9 @@
 
   function renderCalendar() {
     const root = $("calendar");
+    root.style.setProperty("--cols", calDays);
     root.innerHTML = "";
-    engine.calendar(3).forEach((day) => {
+    engine.calendar(calDays).forEach((day) => {
       const col = document.createElement("div");
       col.className = "day";
       const h = document.createElement("h3");
@@ -32,26 +47,63 @@
       const slots = document.createElement("div");
       slots.className = "slots";
       day.slots.forEach((s) => {
-        const d = document.createElement("div");
-        d.className = "slot " + s.status;
-        d.textContent = s.status === "yours" && s.name ? s.label + " " + s.name.split(" ")[0] : s.label;
-        d.title = s.status === "free" ? "Free" : s.status === "yours" ? "Booked in this demo" : "Not available";
-        slots.appendChild(d);
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "slot " + s.status;
+        b.textContent = s.status === "yours" && s.name ? s.label + " " + s.name.split(" ")[0] : s.label;
+        if (s.status === "free") {
+          b.title = "Free. Click to book " + s.label;
+          b.addEventListener("click", () => say("I'd like to book " + DAY_LONG[day.date.getDay()] + " at " + s.label));
+        } else if (s.status === "yours") {
+          b.title = "Booked in this demo. Click to cancel";
+          b.addEventListener("click", () => cancelFromCalendar(day.date, s.minutes));
+        } else {
+          b.disabled = true;
+          b.title = "Not available";
+        }
+        slots.appendChild(b);
       });
       col.append(h, slots);
       root.appendChild(col);
     });
+    document.querySelectorAll(".seg button").forEach((b) => b.classList.toggle("on", +b.dataset.days === calDays));
   }
 
-  function renderLog(entries) {
+  function cancelFromCalendar(date, minutes) {
+    const r = engine.cancelSlot(date, minutes);
+    if (!r) return;
+    addMsg("Booking for " + r.name + " on " + r.dateLabel + " at " + r.timeLabel + " was cancelled from the calendar.", "sys");
+    if (call) {
+      call.outcome = "cancelled";
+      call.summary = "Cancelled " + r.dateLabel + " " + r.timeLabel;
+    }
+    renderCalendar();
+  }
+
+  function renderStats() {
+    const n = logEntries.length;
+    const booked = logEntries.filter((e) => e.outcome === "booked").length;
+    const transferred = logEntries.filter((e) => e.outcome === "transferred").length;
+    const avg = n ? logEntries.reduce((a, e) => a + e.ms, 0) / n : 0;
+    const tiles = [
+      [n, "calls"],
+      [booked, "bookings"],
+      [transferred, "transfers"],
+      [n ? fmtDur(avg) : "0:00", "avg time"],
+    ];
+    $("stats").innerHTML = tiles.map((t) => '<div class="stat"><b>' + t[0] + "</b><span>" + t[1] + "</span></div>").join("");
+    $("exportBtn").disabled = !n;
+  }
+
+  function renderLog() {
     const ul = $("log");
-    $("logCount").textContent = entries.length + (entries.length === 1 ? " call" : " calls");
     ul.innerHTML = "";
-    if (!entries.length) {
-      ul.innerHTML = '<li class="empty">Finished calls appear here with the outcome and a transcript.</li>';
+    renderStats();
+    if (!logEntries.length) {
+      ul.innerHTML = '<li class="empty">No calls yet. Start a call, talk to Ava, then end it. It will appear here with the outcome and a transcript.</li>';
       return;
     }
-    entries.slice().reverse().forEach((e) => {
+    logEntries.slice().reverse().forEach((e) => {
       const li = document.createElement("li");
       const row = document.createElement("div");
       row.className = "row";
@@ -75,7 +127,6 @@
       ul.appendChild(li);
     });
   }
-  const logEntries = [];
 
   /* ---------- speech ---------- */
   const synth = window.speechSynthesis;
@@ -93,10 +144,7 @@
     recognition.lang = "en-US";
     recognition.interimResults = false;
     recognition.maxAlternatives = 1;
-    recognition.onresult = (ev) => {
-      const text = ev.results[0][0].transcript;
-      say(text);
-    };
+    recognition.onresult = (ev) => say(ev.results[0][0].transcript);
     recognition.onend = () => setListening(false);
     recognition.onerror = (ev) => {
       setListening(false);
@@ -113,10 +161,10 @@
   }
 
   /* ---------- call flow ---------- */
-  const fmtDur = (ms) => {
+  function fmtDur(ms) {
     const s = Math.max(1, Math.round(ms / 1000));
     return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0");
-  };
+  }
   function botSay(text) {
     addMsg(text, "bot");
     call.transcript.push({ who: "bot", text });
@@ -124,15 +172,14 @@
   }
   function startCall() {
     if (call) return;
-    call = { start: Date.now(), transcript: [], intents: [], outcome: "answered", summary: null };
+    call = { start: Date.now(), transcript: [], outcome: "answered", summary: null };
     callBtn.textContent = "End call";
     callBtn.classList.add("end");
     statusEl.textContent = "In call";
     statusEl.classList.add("live");
-    input.disabled = false;
     chat.innerHTML = "";
     botSay("Thanks for calling " + CONFIG.business + ", this is " + CONFIG.agent + ", the virtual receptionist. How can I help you today?");
-    input.focus();
+    input.focus({ preventScroll: true });
   }
   function endCall(reason) {
     if (!call) return;
@@ -145,16 +192,18 @@
     statusEl.textContent = "Not in a call";
     statusEl.classList.remove("live");
     const first = c.transcript.find((t) => t.who === "me");
-    const when = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    const ms = Date.now() - c.start;
     logEntries.push({
-      time: when,
-      duration: fmtDur(Date.now() - c.start),
+      time: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
+      ms,
+      duration: fmtDur(ms),
       summary: c.summary || (first ? first.text.slice(0, 48) : "No conversation"),
       outcome: c.outcome,
       transcript: c.transcript,
     });
-    renderLog(logEntries);
+    renderLog();
     addMsg(reason || "Call ended.", "sys");
+    flash($("logCard"));
   }
 
   function say(text) {
@@ -182,12 +231,77 @@
       }
     });
     setTimeout(() => {
+      if (!call) return; // call was ended or the demo was reset meanwhile
       botSay(res.reply);
       renderCalendar();
       if (res.events.some((e) => e.type === "transfer")) setTimeout(() => endCall("Call transferred to a human. In the real system your team's phone rings here."), 1200);
       else if (res.events.some((e) => e.type === "intent" && e.name === "bye")) setTimeout(() => endCall("Caller said goodbye. Call ended."), 1200);
     }, 350);
   }
+
+  /* ---------- features behind the header buttons ---------- */
+  const actions = {
+    voice() {
+      scrollToEl($("form"));
+      if (!call) startCall();
+      flash(micBtn.disabled ? input : micBtn);
+      input.focus({ preventScroll: true });
+    },
+    calendar() {
+      calDays = 5;
+      renderCalendar();
+      scrollToEl($("calendarCard"));
+      flash($("calendarCard"));
+    },
+    log() {
+      scrollToEl($("logCard"));
+      flash($("logCard"));
+      const first = $("log").querySelector("details");
+      if (first) first.open = true;
+    },
+    handoff() {
+      scrollToEl($("chat"));
+      if (call) endCall("Starting a new call to show the hand-off.");
+      startCall();
+      setTimeout(() => say("Can I speak to a person?"), 700);
+    },
+  };
+  document.querySelector(".badges").addEventListener("click", (e) => {
+    const b = e.target.closest("button[data-action]");
+    if (b && actions[b.dataset.action]) actions[b.dataset.action]();
+  });
+
+  document.querySelector(".seg").addEventListener("click", (e) => {
+    const b = e.target.closest("button[data-days]");
+    if (!b) return;
+    calDays = +b.dataset.days;
+    renderCalendar();
+  });
+
+  $("exportBtn").addEventListener("click", () => {
+    if (!logEntries.length) return;
+    const esc = (v) => '"' + String(v).replace(/"/g, '""') + '"';
+    const rows = [["time", "duration", "outcome", "summary", "transcript"]].concat(
+      logEntries.map((e) => [e.time, e.duration, e.outcome, e.summary, e.transcript.map((t) => (t.who === "me" ? "Caller: " : "Ava: ") + t.text).join(" | ")])
+    );
+    const csv = rows.map((r) => r.map(esc).join(",")).join("\r\n");
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
+    a.download = "call-log.csv";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  });
+
+  $("resetBtn").addEventListener("click", () => {
+    if (call) endCall();
+    logEntries.length = 0;
+    engine = createEngine();
+    chat.innerHTML = '<p class="hint">Demo reset. Press <strong>Start call</strong> to try again.</p>';
+    renderCalendar();
+    renderLog();
+  });
 
   /* ---------- wiring ---------- */
   callBtn.addEventListener("click", () => (call ? endCall("You ended the call.") : startCall()));
@@ -213,5 +327,5 @@
   });
 
   renderCalendar();
-  renderLog(logEntries);
+  renderLog();
 })();

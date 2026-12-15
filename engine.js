@@ -359,7 +359,17 @@
       return out("Sorry, I didn't catch that. I can book appointments and answer questions about hours, prices, location and insurance.", "fallback");
     }
 
-    return { handle, calendar, config: CONFIG, state: s };
+    // cancel a booking made in this session straight from the calendar
+    function cancelSlot(date, m) {
+      const k = dayKey(date);
+      if (!(booked[k] && booked[k][m])) return null;
+      const name = booked[k][m];
+      delete booked[k][m];
+      if (s.last && s.last.key === k && s.last.time === m) s.last = null;
+      return { name, dateLabel: longDay(date), timeLabel: fmtTime(m) };
+    }
+
+    return { handle, calendar, cancelSlot, config: CONFIG, state: s };
   }
 
   const api = { createEngine, CONFIG, fmtTime, fmtDay };

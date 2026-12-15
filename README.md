@@ -12,7 +12,11 @@ The demo business is a dental clinic ("Bright Smile Dental"), but the same flow 
 - Cancels a booking made during the call
 - Detects emergencies and offers a transfer to a human
 - Hands over to a person whenever the caller asks
-- Logs every call: outcome, duration and full transcript
+- Logs every call: outcome, duration and full transcript, with live stats (calls, bookings, transfers, average time)
+- Click a free calendar slot to start booking it, or click a booked slot to cancel it
+- 3-day and 5-day calendar views
+- Export the call log as a CSV file, or reset the whole demo
+- The four header buttons jump straight to each feature: start a call, open the calendar, see the call log, or watch a human hand-off
 - Voice input and spoken replies in the browser (Chrome or Edge); typing works everywhere
 
 ## What is real and what is simulated
@@ -46,7 +50,7 @@ node tests/engine.test.js
 - `engine.js`: conversation and booking logic (no DOM, runs in the browser and in Node)
 - `app.js`: user interface, speech recognition, speech synthesis, call log
 - `index.html`, `style.css`: page
-- `tests/engine.test.js`: 14 conversation tests
+- `tests/engine.test.js`: 16 conversation and booking tests
 
 ## Need one for your business?
 

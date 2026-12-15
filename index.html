@@ -15,12 +15,12 @@
         <h1>AI Voice Receptionist</h1>
         <p class="sub">Answers calls, replies from your FAQ, books appointments and logs every call. Try it as a patient of <strong>Bright Smile Dental</strong>.</p>
       </div>
-      <ul class="badges" aria-label="What this demo shows">
-        <li>Voice + text</li>
-        <li>Live calendar</li>
-        <li>Call log</li>
-        <li>Human hand-off</li>
-      </ul>
+      <nav class="badges" aria-label="Jump to a feature">
+        <button type="button" data-action="voice" title="Start a call and talk or type">🎤 Voice + text</button>
+        <button type="button" data-action="calendar" title="Open the 5-day calendar">📅 Live calendar</button>
+        <button type="button" data-action="log" title="See finished calls and transcripts">📋 Call log</button>
+        <button type="button" data-action="handoff" title="Watch a call transfer to a person">☎️ Human hand-off</button>
+      </nav>
     </div>
   </header>
 
@@ -57,16 +57,28 @@
     </section>
 
     <section class="side">
-      <div class="card" aria-label="Calendar">
+      <div class="card" id="calendarCard" aria-label="Calendar">
         <div class="card-head">
           <h2>Live calendar</h2>
-          <span class="legend"><i class="free"></i>free <i class="busy"></i>taken <i class="yours"></i>booked now</span>
+          <div class="seg" role="group" aria-label="Days shown">
+            <button type="button" data-days="3" class="on">3 days</button>
+            <button type="button" data-days="5">5 days</button>
+          </div>
         </div>
+        <p class="muted tip">Click a free time to start booking it. Click a green booking to cancel it.</p>
         <div id="calendar" class="calendar"></div>
+        <span class="legend"><i class="free"></i>free <i class="busy"></i>taken <i class="yours"></i>booked now</span>
       </div>
 
-      <div class="card" aria-label="Call log">
-        <div class="card-head"><h2>Call log</h2><span id="logCount" class="muted">0 calls</span></div>
+      <div class="card" id="logCard" aria-label="Call log">
+        <div class="card-head">
+          <h2>Call log</h2>
+          <div class="tools">
+            <button type="button" id="exportBtn" class="btn ghost" title="Download the call log as a CSV file">Export CSV</button>
+            <button type="button" id="resetBtn" class="btn ghost" title="Clear calls and bookings">Reset demo</button>
+          </div>
+        </div>
+        <div id="stats" class="stats" aria-label="Call statistics"></div>
         <ul id="log" class="log"><li class="empty">Finished calls appear here with the outcome and a transcript.</li></ul>
       </div>
     </section>
