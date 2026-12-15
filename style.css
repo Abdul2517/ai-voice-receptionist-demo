@@ -180,7 +180,7 @@ button.slot.yours:hover { background: var(--red); }
 @media (prefers-reduced-motion: reduce) { .toast { animation: none; } }
 
 @media (max-width: 900px) {
-  .grid { grid-template-columns: 1fr; }
+  .grid { grid-template-columns: minmax(0, 1fr); }
   .steps { grid-template-columns: 1fr 1fr; }
 }
 @media (max-width: 520px) {
@@ -188,3 +188,24 @@ button.slot.yours:hover { background: var(--red); }
   .msg { max-width: 92%; }
 }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; scroll-behavior: auto !important; } }
+
+.sample { display: flex; align-items: center; gap: 10px; margin: 10px 0 2px; flex-wrap: wrap; }
+.msg.typing { opacity: .7; letter-spacing: .25em; animation: pulse 1s ease-in-out infinite; }
+@keyframes pulse { 50% { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { .msg.typing { animation: none; } }
+
+[hidden] { display: none !important; }
+.contact { padding-bottom: 8px; }
+.lead { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.lead label { display: grid; gap: 4px; font-size: 13px; color: var(--muted); }
+.lead .wide { grid-column: 1 / -1; }
+.lead input[type="text"], .lead input[type="email"], .lead input[type="tel"], .lead textarea {
+  font: inherit; font-size: 14px; color: var(--text); background: var(--panel2); border: 1px solid var(--line); border-radius: 10px; padding: 9px 11px; width: 100%;
+}
+.lead input:focus-visible, .lead textarea:focus-visible { outline: 2px solid var(--green2); outline-offset: 1px; }
+.lead .check { display: flex; align-items: flex-start; gap: 8px; }
+.lead .hp { position: absolute; left: -9999px; width: 1px; height: 1px; overflow: hidden; }
+.lead-status { font-size: 13px; margin-left: 10px; }
+.lead-status.ok { color: var(--green2); }
+.lead-status.bad { color: #fca5a5; }
+@media (max-width: 700px) { .lead { grid-template-columns: minmax(0, 1fr); } }

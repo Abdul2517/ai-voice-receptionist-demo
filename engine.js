@@ -553,6 +553,30 @@
         return out(callbackStep(raw, text, s.callback, events), "callback");
       }
 
+      const stillBooked = () => s.last && booked[s.last.key] && booked[s.last.key][s.last.time];
+
+      // "when is my appointment?"
+      if (/\b(when|what time) (is|was) my (appointment|booking|visit)\b|\b(check|confirm|remind me of) my (appointment|booking)\b|\bdo i have an? (appointment|booking)\b/.test(text)) {
+        if (stillBooked()) {
+          const i = s.last.info;
+          return out("You're booked for a " + i.label + " on " + i.dateLabel + " at " + i.timeLabel + ", under the name " + i.name + ". Anything else?", "lookup");
+        }
+        return out("I can only see bookings made during this call, and I don't have one yet. Would you like to book a time?", "lookup");
+      }
+
+      // reschedule: release the old slot, keep the patient's details, ask only for a new day and time
+      if (/\b(reschedule|move my (appointment|booking)|change my (appointment|booking|time))\b/.test(text)) {
+        if (stillBooked()) {
+          const info = s.last.info;
+          cancelRecord(s.last.key, s.last.time, "patient is rescheduling");
+          events.push({ type: "cancelled", booking: info });
+          s.booking = { service: info.service, date: null, time: null, name: info.name, phone: info.phone, consent: info.consent, email: info.email || null, expect: null, issue: null };
+          return out("Of course. I've released your " + info.dateLabel + " " + info.timeLabel + " slot. " + nextPrompt(s.booking, events), "reschedule");
+        }
+        s.pending = "transfer";
+        return out("I can only change bookings made during this call. Would you like me to transfer you to the front desk?", "cancel");
+      }
+
       if (RE.cancel.test(text)) {
         if (s.last && booked[s.last.key] && booked[s.last.key][s.last.time]) {
           const info = s.last.info;

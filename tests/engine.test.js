@@ -292,4 +292,30 @@ t("giving other details while asked for the service is not 'didn't catch that'",
   assert(!/didn't catch/.test(r.reply) && /Which service/.test(r.reply), r.reply);
 });
 
+t("'when is my appointment' answers from the booking, or says there is none", () => {
+  const e = createEngine({ now: NOW });
+  assert(/don't have one yet/.test(e.handle("when is my appointment?").reply));
+  book(e, when(freeTomorrow(e)));
+  const r = e.handle("what time is my appointment");
+  assert(/teeth cleaning/.test(r.reply) && /Ana Ruiz/.test(r.reply), r.reply);
+});
+
+t("reschedule frees the old slot, keeps contact details, asks only for day and time", () => {
+  const e = createEngine({ now: NOW });
+  const slot = freeTomorrow(e);
+  book(e, when(slot), { email: "ana at gmail dot com" });
+  const r = e.handle("I need to reschedule");
+  assert(/released your/.test(r.reply) && /Which day/.test(r.reply), r.reply);
+  assert.strictEqual(e.calendar(3)[1].slots.find((s) => s.minutes === slot.minutes).status, "free");
+  assert(r.events.some((x) => x.type === "cancelled"));
+  e.handle("thursday");
+  const other = e.calendar(3)[2].slots.find((s) => s.status === "free");
+  const r2 = e.handle(when(other));
+  const b = booked(r2);
+  assert(b, r2.reply); // no name/phone/consent questions again
+  assert.strictEqual(b.booking.phone, "(555) 123-4567");
+  assert.strictEqual(b.booking.email, "ana@gmail.com");
+  assert.strictEqual(e.bookings().filter((x) => x.status === "booked").length, 1);
+});
+
 console.log("\n" + n + " tests passed");

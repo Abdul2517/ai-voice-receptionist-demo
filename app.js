@@ -310,10 +310,15 @@
     micBtn.disabled = true;
     micBtn.title = "Voice input is not supported in this browser. Use Chrome or Edge, or type.";
   }
+  function statusText() {
+    if (!call) return "Not in a call";
+    return listening ? "Listening..." : "In call · " + fmtDur(Date.now() - call.start);
+  }
+  setInterval(() => { if (call) statusEl.textContent = statusText(); }, 1000);
   function setListening(on) {
     listening = on;
     micBtn.classList.toggle("rec", on);
-    statusEl.textContent = call ? (on ? "Listening..." : "In call") : "Not in a call";
+    statusEl.textContent = statusText();
   }
 
   /* ---------- call flow ---------- */
@@ -331,7 +336,7 @@
     call = { start: Date.now(), transcript: [], outcome: "answered", summary: null };
     callBtn.textContent = "End call";
     callBtn.classList.add("end");
-    statusEl.textContent = "In call";
+    statusEl.textContent = statusText();
     statusEl.classList.add("live");
     chat.innerHTML = "";
     botSay("Thanks for calling " + CONFIG.business + ", this is " + CONFIG.agent + ", the virtual receptionist. How can I help you today?");
@@ -387,13 +392,17 @@
         } else call.summary += ", then transferred";
       }
     });
+    const typing = el("div", "msg bot typing", "...");
+    chat.appendChild(typing);
+    chat.scrollTop = chat.scrollHeight;
     setTimeout(() => {
+      typing.remove();
       afterChange(); // refresh calendar and clinic view, toast any new staff alert, save
       if (!call) return; // call was ended or the demo was reset meanwhile
       botSay(res.reply);
       if (res.events.some((e) => e.type === "transfer")) setTimeout(() => endCall("Call transferred to a human. In the real system your team's phone rings here."), 1200);
       else if (res.events.some((e) => e.type === "intent" && e.name === "bye")) setTimeout(() => endCall("Caller said goodbye. Call ended."), 1200);
-    }, 350);
+    }, 650);
   }
 
   /* ---------- features behind the header buttons ---------- */
@@ -415,6 +424,14 @@
       flash($("logCard"));
       const first = $("log").querySelector("details");
       if (first) first.open = true;
+    },
+    contact() {
+      const c = document.getElementById("contact");
+      if (c.hidden) return;
+      scrollToEl(c);
+      flash(c.firstElementChild);
+      const f = c.querySelector("input");
+      if (f) f.focus({ preventScroll: true });
     },
     clinic() {
       tab = "inbox";
@@ -468,6 +485,7 @@
   });
 
   $("resetBtn").addEventListener("click", () => {
+    stopSample();
     if (call) endCall();
     logEntries.length = 0;
     engine = createEngine();
@@ -480,8 +498,59 @@
     $("saveNote").textContent = "Saved data cleared.";
   });
 
+  /* ---------- sample call (plays a whole booking by itself) ---------- */
+  let sampleToken = 0;
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  function stopSample() {
+    sampleToken = 0;
+    $("sampleBtn").textContent = "▶ Watch a sample call";
+  }
+  async function playSample() {
+    if (sampleToken) return stopSample();
+    const token = (sampleToken = Date.now());
+    const alive = () => sampleToken === token;
+    $("sampleBtn").textContent = "■ Stop sample";
+    if (call) endCall("Starting the sample call.");
+    scrollToEl($("chat"));
+    // pick a free mid-day slot on a coming day so the sample always books something real
+    const days = engine.calendar(3);
+    let pick = null;
+    for (const d of days.slice(1).concat(days.slice(0, 1))) {
+      const f = d.slots.find((x) => x.status === "free" && x.minutes >= 10 * 60 && x.minutes <= 15 * 60);
+      if (f) { pick = { day: DAY_LONG[d.date.getDay()], time: f.label.replace(" ", "") }; break; }
+    }
+    if (!pick) { stopSample(); return; }
+    const lines = [
+      "Hi, I'd like to book a cleaning on " + pick.day + " at " + pick.time,
+      "Sam Rivera",
+      "five five five two zero one four four four four",
+      "yes",
+      "sam dot rivera at gmail dot com",
+      "That's all",
+    ];
+    startCall();
+    await sleep(1300);
+    for (const line of lines) {
+      if (!alive()) return;
+      for (let i = 1; i <= line.length && alive(); i++) { input.value = line.slice(0, i); await sleep(26); }
+      if (!alive()) { input.value = ""; return; }
+      await sleep(250);
+      input.value = "";
+      say(line);
+      await sleep(2200);
+    }
+    if (!alive()) return;
+    await sleep(800);
+    stopSample();
+    actions.clinic();
+  }
+
   /* ---------- wiring ---------- */
-  callBtn.addEventListener("click", () => (call ? endCall("You ended the call.") : startCall()));
+  $("sampleBtn").addEventListener("click", playSample);
+  callBtn.addEventListener("click", () => {
+    stopSample();
+    call ? endCall("You ended the call.") : startCall();
+  });
   form.addEventListener("submit", (e) => {
     e.preventDefault();
     const v = input.value;

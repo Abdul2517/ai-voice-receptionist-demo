@@ -20,6 +20,7 @@
         <button type="button" data-action="calendar" title="Open the 5-day calendar">📅 Live calendar</button>
         <button type="button" data-action="log" title="See finished calls and transcripts">📋 Call log</button>
         <button type="button" data-action="handoff" title="Watch a call transfer to a person">☎️ Human hand-off</button>
+        <button type="button" data-action="contact" title="Ask me about getting this for your business" hidden>💬 Get this for your business</button>
         <button type="button" data-action="clinic" title="See what the doctor's team receives">🩺 Clinic view <span id="unread" class="dot" hidden>0</span></button>
       </nav>
     </div>
@@ -39,6 +40,8 @@
       <div id="chat" class="chat" aria-live="polite">
         <p class="hint">Press <strong>Start call</strong>, then talk with the microphone or type. Voice input works in Chrome and Edge; typing works everywhere.</p>
       </div>
+
+      <div class="sample"><button id="sampleBtn" class="btn ghost" type="button" title="Plays a full booking by itself, about 30 seconds">▶ Watch a sample call</button><span class="muted">or try it yourself below</span></div>
 
       <div class="chips" id="chips" aria-label="Try saying">
         <button type="button" data-say="I'd like to book a cleaning">Book a cleaning</button>
@@ -106,6 +109,23 @@
     </div>
   </section>
 
+  <section class="wrap contact" id="contact" aria-label="Contact" hidden>
+    <div class="card">
+      <h2>Want this for your business?</h2>
+      <p class="muted tip">Tell me about your business and I will reply by email with what is possible, how long it takes and what it costs. <strong>Only what you type in this form is sent to me.</strong> Anything you type into the demo above stays in your browser.</p>
+      <form id="leadForm" class="lead">
+        <label>Your name<input name="name" type="text" autocomplete="name" required maxlength="80"></label>
+        <label>Email<input name="email" type="email" autocomplete="email" required maxlength="120"></label>
+        <label>Phone (optional)<input name="phone" type="tel" autocomplete="tel" maxlength="30"></label>
+        <label>Type of business<input name="business" type="text" placeholder="Dental clinic, salon, law office..." maxlength="80"></label>
+        <label class="wide">What do you need?<textarea name="message" rows="4" required maxlength="1500" placeholder="For example: answer calls after hours and book appointments into Google Calendar."></textarea></label>
+        <label class="hp" aria-hidden="true">Leave empty<input type="checkbox" name="botcheck" tabindex="-1" autocomplete="off"></label>
+        <label class="check wide"><input name="consent" type="checkbox" required> I agree that my details are emailed to the site owner so they can reply to me.</label>
+        <div class="wide"><button id="leadSend" class="btn primary" type="submit">Send message</button> <span id="leadStatus" class="lead-status" role="status"></span></div>
+      </form>
+    </div>
+  </section>
+
   <div id="toasts" class="toasts" aria-live="polite"></div>
 
   <section class="wrap how">
@@ -123,7 +143,9 @@
     <p>Need a voice agent for your business? Message me on Upwork. &middot; <a href="https://github.com/Abdul2517/ai-voice-receptionist-demo" target="_blank" rel="noopener">View the code on GitHub</a></p>
   </footer>
 
+  <script src="site-config.js"></script>
   <script src="engine.js"></script>
   <script src="app.js"></script>
+  <script src="contact.js"></script>
 </body>
 </html>

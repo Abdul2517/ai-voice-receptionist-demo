@@ -56,7 +56,28 @@ node tests/engine.test.js
 - `engine.js`: conversation and booking logic (no DOM, runs in the browser and in Node)
 - `app.js`: user interface, speech recognition, speech synthesis, call log
 - `index.html`, `style.css`: page
-- `tests/engine.test.js`: 30 conversation, booking, reminder and save/load tests
+- `contact.js`, `site-config.js`: optional contact form and its settings
+- `tests/engine.test.js`: 32 conversation, booking, reminder and save/load tests
+
+## Customising it for a client
+
+Everything about the business lives in one object, `CONFIG` at the top of `engine.js`: business name, agent name, phone, address, opening hours, services and prices, and the staff contact shown in the Clinic view. Change those and the same agent works for a salon, a law office or a repair shop. The wording of replies is in the same file.
+
+To turn the demo into the real thing, the engine is replaced by an LLM (OpenAI or Claude) with tools for the calendar and CRM, the browser microphone by a phone number (Twilio or similar), and the simulated reminders by real SMS and email. The page, the Clinic view and the CSV export stay as they are.
+
+## Contact form (how enquiries reach the owner)
+
+The page has an optional "Get this for your business" form. It is hidden until you set an access key in `site-config.js`, and it sends only what the visitor types into the form. Nothing typed into the demo itself leaves the visitor's browser.
+
+1. Go to https://web3forms.com and enter the email address that should receive enquiries.
+2. Paste the access key they email you into `site-config.js` (`formKey`).
+3. Redeploy. The form and its header button appear.
+
+Your email address is never written into the page or this repository. A static GitHub or Vercel page cannot offer a secure user login, so this is a contact form, not an account system.
+
+## License
+
+Copyright (c) Abdul Wahab. All rights reserved. This repository is public so you can see how the demo works and try it. It is not open source: please contact me before using it, in whole or in part, in a project or product.
 
 ## Need one for your business?
 
