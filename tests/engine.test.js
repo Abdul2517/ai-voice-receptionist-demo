@@ -1,5 +1,5 @@
 const assert = require("assert");
-const { createEngine } = require("../engine.js");
+const { createEngine, parsePhone, parseEmail } = require("../engine.js");
 const NOW = () => new Date(2026, 11, 15, 8, 0); // Tue 15 Dec 2026, 08:00
 
 function convo(lines) {
@@ -8,8 +8,21 @@ function convo(lines) {
   return { e, out };
 }
 const last = (o) => o[o.length - 1];
+const booked = (r) => r.events.find((x) => x.type === "booked");
 let n = 0;
 const t = (name, fn) => { fn(); n++; console.log("ok -", name); };
+
+// book a cleaning tomorrow at `when`, answering every question the agent asks
+function book(e, when, who) {
+  who = Object.assign({ name: "Ana Ruiz", phone: "555 123 4567", consent: "yes", email: "no" }, who || {});
+  e.handle("book a cleaning tomorrow at " + when);
+  e.handle(who.name);
+  e.handle(who.phone);
+  e.handle(who.consent);
+  return e.handle(who.email);
+}
+const freeTomorrow = (e, re) => e.calendar(3)[1].slots.find((s) => s.status === "free" && (!re || re.test(s.label)));
+const when = (slot) => slot.label.replace(" ", "");
 
 t("greeting + hours + location", () => {
   const { out } = convo(["hello", "what are your opening hours?", "where are you?"]);
@@ -24,23 +37,85 @@ t("prices: specific and general", () => {
   assert(/cleaning \$80/.test(out[1].reply));
 });
 
-t("full booking over several turns", () => {
-  const { out, e } = convo(["I'd like to book an appointment", "a cleaning", "tomorrow", "10am", "Sara Khan"]);
-  const b = last(out).events.find((x) => x.type === "booked");
-  assert(b, "booked event");
-  assert.strictEqual(b.booking.name, "Sara Khan");
-  assert.strictEqual(b.booking.service, "cleaning");
-  assert(/Wed 16 Dec/.test(b.booking.dateLabel.slice(0, 3) + " " + b.booking.dateLabel.split(" ").slice(1).join(" ")) || /Wednesday 16 Dec/.test(b.booking.dateLabel));
-  assert.strictEqual(b.booking.timeLabel, "10:00 am");
-  // calendar now shows it as "yours"
-  const slot = e.calendar(3)[1].slots.find((s) => s.label === "10:00 am");
-  assert.strictEqual(slot.status, "yours");
+t("phone and email parsing, typed and spoken", () => {
+  assert.strictEqual(parsePhone("555 123 4567"), "(555) 123-4567");
+  assert.strictEqual(parsePhone("five five five one two three four five six seven"), "(555) 123-4567");
+  assert.strictEqual(parsePhone("my number is 555-123-4567."), "(555) 123-4567");
+  assert.strictEqual(parsePhone("12345"), null);
+  assert.strictEqual(parseEmail("sara dot khan at gmail dot com"), "sara.khan@gmail.com");
+  assert.strictEqual(parseEmail("it's Sara.Khan@Gmail.com"), "sara.khan@gmail.com");
+  assert.strictEqual(parseEmail("no thanks"), null);
 });
 
-t("one-sentence booking fills everything", () => {
+t("full booking asks for name, phone, SMS consent and email", () => {
+  const { out, e } = convo(["I'd like to book an appointment", "a cleaning", "tomorrow", "10am", "Sara Khan"]);
+  assert(/mobile number/.test(last(out).reply), last(out).reply);
+  assert(!booked(last(out)), "must not book before the phone number");
+  const r1 = e.handle("555 123 4567");
+  assert(/okay if we text/.test(r1.reply), r1.reply);
+  const r2 = e.handle("yes");
+  assert(/email/.test(r2.reply), r2.reply);
+  const r3 = e.handle("sara dot khan at gmail dot com");
+  const b = booked(r3);
+  assert(b, r3.reply);
+  assert.strictEqual(b.booking.name, "Sara Khan");
+  assert.strictEqual(b.booking.phone, "(555) 123-4567");
+  assert.strictEqual(b.booking.email, "sara.khan@gmail.com");
+  assert.strictEqual(b.booking.timeLabel, "10:00 am");
+  assert(/sms and email/.test(r3.reply), r3.reply);
+  assert.strictEqual(e.calendar(3)[1].slots.find((s) => s.label === "10:00 am").status, "yours");
+});
+
+t("reminders: confirmation sent now, 24h and 2h scheduled, per channel", () => {
+  const e = createEngine({ now: NOW });
+  const slot = freeTomorrow(e, /^1[0-1]:00 am$/) || freeTomorrow(e);
+  book(e, when(slot), { email: "ana at gmail dot com" });
+  const box = e.outbox();
+  assert.strictEqual(box.length, 6, "3 messages x 2 channels");
+  assert(box.some((m) => m.kind === "Confirmation" && m.channel === "SMS" && m.status === "sent" && m.to === "(555) 123-4567"));
+  assert(box.some((m) => m.kind === "24-hour reminder" && m.channel === "Email" && m.status === "scheduled" && m.to === "ana@gmail.com"));
+  assert(box.some((m) => m.kind === "2-hour reminder" && m.status === "scheduled"));
+  assert(box.every((m) => /Bright Smile Dental/.test(m.text)));
+});
+
+t("declining SMS but giving email sends email only", () => {
+  const e = createEngine({ now: NOW });
+  const r = book(e, when(freeTomorrow(e)), { consent: "no", email: "ana at gmail dot com" });
+  assert(booked(r));
+  assert(e.outbox().every((m) => m.channel === "Email"));
+});
+
+t("declining everything: booked, no reminders, staff is warned", () => {
+  const e = createEngine({ now: NOW });
+  const r = book(e, when(freeTomorrow(e)), { consent: "no", email: "no" });
+  assert(booked(r));
+  assert(/won't send any reminders/.test(r.reply), r.reply);
+  assert.strictEqual(e.outbox().length, 0);
+  assert(e.inbox().some((n) => /NO REMINDER CHANNEL/.test(n.detail)));
+});
+
+t("a bad phone number is re-asked, not accepted", () => {
+  const e = createEngine({ now: NOW });
+  e.handle("book a cleaning tomorrow at " + when(freeTomorrow(e)));
+  e.handle("Ana Ruiz");
+  const r = e.handle("12345");
+  assert(/couldn't catch a full phone number/.test(r.reply), r.reply);
+  assert(!booked(r));
+});
+
+t("doctor/staff inbox gets the booking with patient contact details", () => {
+  const e = createEngine({ now: NOW });
+  book(e, when(freeTomorrow(e)), { email: "ana at gmail dot com" });
+  const n = e.inbox()[0];
+  assert.strictEqual(n.level, "success");
+  assert(/New booking: Ana Ruiz/.test(n.title));
+  assert(/\(555\) 123-4567/.test(n.detail) && /ana@gmail\.com/.test(n.detail));
+  assert(n.via.includes("Email to front desk") && n.via.includes("Google Calendar event"));
+});
+
+t("one-sentence booking fills everything it can", () => {
   const { out } = convo(["book a check-up on friday at 2pm", "my name is Ali"]);
-  const b = last(out).events.find((x) => x.type === "booked");
-  assert(b); assert.strictEqual(b.booking.name, "Ali"); assert.strictEqual(b.booking.timeLabel, "2:00 pm");
+  assert(/mobile number/.test(last(out).reply), last(out).reply);
 });
 
 t("closed on Sunday is refused and re-asked", () => {
@@ -56,41 +131,66 @@ t("outside hours is refused", () => {
 
 t("taken slot is refused and alternatives offered", () => {
   const e = createEngine({ now: NOW });
-  const cal = e.calendar(3)[1]; // tomorrow
-  const busy = cal.slots.find((s) => s.status === "busy");
+  const busy = e.calendar(3)[1].slots.find((s) => s.status === "busy");
   assert(busy, "there is at least one busy slot to test");
-  const r = e.handle("book a cleaning tomorrow at " + busy.label.replace(" ", ""));
+  const r = e.handle("book a cleaning tomorrow at " + when(busy));
   assert(/already taken/.test(r.reply), r.reply);
   assert(/What time/.test(r.reply));
 });
 
 t("double booking the same slot is prevented", () => {
   const e = createEngine({ now: NOW });
-  const free = e.calendar(3)[1].slots.find((s) => s.status === "free");
-  const when = free.label.replace(" ", "");
-  e.handle("book a cleaning tomorrow at " + when); e.handle("Ana");
-  const r = e.handle("book a cleaning tomorrow at " + when);
+  const slot = freeTomorrow(e);
+  book(e, when(slot));
+  const r = e.handle("book a cleaning tomorrow at " + when(slot));
   assert(/already taken/.test(r.reply), r.reply);
 });
 
-t("cancel removes the booking from the calendar", () => {
+t("cancel by phone frees the slot, notifies staff, messages the patient", () => {
   const e = createEngine({ now: NOW });
-  const free = e.calendar(3)[1].slots.find((s) => s.status === "free");
-  e.handle("book a cleaning tomorrow at " + free.label.replace(" ", "")); e.handle("Ana");
+  const slot = freeTomorrow(e);
+  book(e, when(slot));
   const r = e.handle("please cancel my appointment");
   assert(r.events.some((x) => x.type === "cancelled"));
-  assert.strictEqual(e.calendar(3)[1].slots.find((s) => s.label === free.label).status, "free");
+  assert.strictEqual(e.calendar(3)[1].slots.find((s) => s.label === slot.label).status, "free");
+  assert(e.inbox().some((n) => n.level === "warn" && /Cancelled: Ana Ruiz/.test(n.title)));
+  const box = e.outbox();
+  assert(box.some((m) => m.kind === "Cancellation notice" && m.status === "sent"));
+  assert(box.filter((m) => /reminder/.test(m.kind)).every((m) => m.status === "cancelled"), "pending reminders are cancelled");
+  assert.strictEqual(e.bookings()[0].status, "cancelled");
 });
 
-t("human transfer works, also mid-booking", () => {
-  const { out } = convo(["I want to book", "let me speak to a person"]);
+t("cancelSlot from the calendar works once, then returns null", () => {
+  const e = createEngine({ now: NOW });
+  const day = e.calendar(3)[1];
+  const slot = freeTomorrow(e);
+  book(e, when(slot));
+  assert.strictEqual(e.cancelSlot(day.date, slot.minutes).name, "Ana Ruiz");
+  assert.strictEqual(e.calendar(3)[1].slots.find((s) => s.minutes === slot.minutes).status, "free");
+  assert.strictEqual(e.cancelSlot(day.date, slot.minutes), null);
+});
+
+t("callback request collects name + number and alerts staff", () => {
+  const { out, e } = convo(["can you call me back later", "Omar Ali", "555 987 6543"]);
+  assert(/name/.test(out[0].reply));
+  assert(/phone|number/.test(out[1].reply));
+  assert(last(out).events.some((x) => x.type === "callback"));
+  const n = e.inbox()[0];
+  assert(/Callback requested: Omar Ali/.test(n.title) && /\(555\) 987-6543/.test(n.detail));
+});
+
+t("human transfer works, also mid-booking, and rings the front desk", () => {
+  const { out, e } = convo(["I want to book", "let me speak to a person"]);
   assert(last(out).events.some((x) => x.type === "transfer"));
+  assert.strictEqual(e.inbox()[0].level, "urgent");
 });
 
-t("emergency offers transfer and yes connects", () => {
-  const { out } = convo(["my face is swollen and I have a toothache", "yes please"]);
+t("emergency offers transfer; yes connects and pages the on-call dentist", () => {
+  const { out, e } = convo(["my face is swollen and I have a toothache", "yes please"]);
   assert(/emergency/.test(out[0].reply));
   assert(last(out).events.some((x) => x.type === "transfer"));
+  assert(/EMERGENCY/.test(e.inbox()[0].title));
+  assert(e.inbox()[0].via.some((v) => /SMS to Dr\. Lee/.test(v)));
 });
 
 t("unknown input falls back, then offers transfer", () => {
@@ -107,24 +207,12 @@ t("name is not stolen from 'I'm looking for...'", () => {
 
 t("bare number accepted as a time when asked", () => {
   const e = createEngine({ now: NOW });
-  const slot = e.calendar(3)[1].slots.find((s) => s.status === "free" && /^[1-4]:00 pm$/.test(s.label));
+  const slot = freeTomorrow(e, /^[1-4]:00 pm$/);
   assert(slot, "a free afternoon on-the-hour slot exists");
-  const hour = slot.label.split(":")[0];
   e.handle("book a cleaning tomorrow");
-  e.handle(hour);
+  e.handle(slot.label.split(":")[0]);
   const r = e.handle("Omar");
-  const b = r.events.find((x) => x.type === "booked");
-  assert(b, r.reply); assert.strictEqual(b.booking.timeLabel, slot.label);
-});
-
-t("cancelSlot frees a booked slot and ignores free ones", () => {
-  const e = createEngine({ now: NOW });
-  const day = e.calendar(3)[1];
-  const free = day.slots.find((s) => s.status === "free");
-  e.handle("book a cleaning tomorrow at " + free.label.replace(" ", "")); e.handle("Ana");
-  assert.strictEqual(e.cancelSlot(day.date, free.minutes).name, "Ana");
-  assert.strictEqual(e.calendar(3)[1].slots.find((s) => s.minutes === free.minutes).status, "free");
-  assert.strictEqual(e.cancelSlot(day.date, free.minutes), null);
+  assert(/mobile number/.test(r.reply), r.reply);
 });
 
 t("click-to-book phrase starts a booking with day and time filled", () => {
@@ -132,9 +220,32 @@ t("click-to-book phrase starts a booking with day and time filled", () => {
   const free = e.calendar(3)[2].slots.find((s) => s.status === "free");
   const r = e.handle("I'd like to book Thursday at " + free.label);
   assert(/Which service/.test(r.reply), r.reply);
-  e.handle("a cleaning");
-  const r2 = e.handle("Maya");
-  assert(r2.events.some((x) => x.type === "booked"), r2.reply);
+  assert(/name/.test(e.handle("a cleaning").reply), "day and time came from the click, so the name is next");
+});
+
+t("markSent moves a scheduled reminder to sent and logs it for staff", () => {
+  const e = createEngine({ now: NOW });
+  book(e, when(freeTomorrow(e)));
+  const m = e.outbox().find((x) => x.status === "scheduled");
+  assert(e.markSent(m.id));
+  assert.strictEqual(e.outbox().find((x) => x.id === m.id).status, "sent");
+  assert(!e.markSent(m.id), "cannot send twice");
+  assert(/sent to Ana Ruiz/.test(e.inbox()[0].title));
+});
+
+t("save and load: bookings, messages and inbox survive a reload", () => {
+  const e = createEngine({ now: NOW });
+  const slot = freeTomorrow(e);
+  book(e, when(slot), { email: "ana at gmail dot com" });
+  const saved = e.exportState();
+  const e2 = createEngine({ now: NOW });
+  assert(e2.importState(saved));
+  assert.strictEqual(e2.bookings().length, 1);
+  assert.strictEqual(e2.bookings()[0].email, "ana@gmail.com");
+  assert.strictEqual(e2.outbox().length, 6);
+  assert.strictEqual(e2.inbox().length, e.inbox().length);
+  assert.strictEqual(e2.calendar(3)[1].slots.find((s) => s.minutes === slot.minutes).status, "yours");
+  assert(!createEngine({ now: NOW }).importState("not json"));
 });
 
 console.log("\n" + n + " tests passed");

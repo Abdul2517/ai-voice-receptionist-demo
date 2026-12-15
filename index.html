@@ -20,6 +20,7 @@
         <button type="button" data-action="calendar" title="Open the 5-day calendar">📅 Live calendar</button>
         <button type="button" data-action="log" title="See finished calls and transcripts">📋 Call log</button>
         <button type="button" data-action="handoff" title="Watch a call transfer to a person">☎️ Human hand-off</button>
+        <button type="button" data-action="clinic" title="See what the doctor's team receives">🩺 Clinic view <span id="unread" class="dot" hidden>0</span></button>
       </nav>
     </div>
   </header>
@@ -46,6 +47,7 @@
         <button type="button" data-say="Do you take insurance?">Insurance</button>
         <button type="button" data-say="I have a toothache">Emergency</button>
         <button type="button" data-say="Can I speak to a person?">Talk to a human</button>
+        <button type="button" data-say="Can you call me back?">Request a callback</button>
       </div>
 
       <form id="form" class="composer" autocomplete="off">
@@ -84,13 +86,35 @@
     </section>
   </main>
 
+  <section class="wrap clinic" id="clinicCard" aria-label="Clinic view">
+    <div class="card">
+      <div class="card-head">
+        <h2>🩺 Clinic view <span class="muted">what Dr. Lee's team sees</span></h2>
+        <div class="seg" role="group" aria-label="Clinic tables">
+          <button type="button" data-tab="inbox" class="on"></button>
+          <button type="button" data-tab="patients"></button>
+          <button type="button" data-tab="outbox"></button>
+        </div>
+      </div>
+      <p class="muted tip">Everything the agent does lands here: new bookings, urgent calls, and the reminders it queues for patients. <strong>Saved automatically in this browser</strong>, and every table can be downloaded as a CSV file.</p>
+      <div class="tools bar">
+        <button type="button" id="csvBtn" class="btn primary small">Download CSV</button>
+        <span id="saveNote" class="muted"></span>
+      </div>
+      <div id="clinicBody" class="clinic-body"></div>
+      <p class="note small"><strong>How reminders reach patients:</strong> the agent asks for a mobile number during the call, asks permission to text it, and optionally takes an email. With no number or email on file it cannot send anything, so it says so and warns the staff. A real phone line also shows the caller's number (caller ID), which can pre-fill that step. Nothing is actually sent in this demo: messages appear in the Reminders tab, where you can press "Send now" to simulate the send.</p>
+    </div>
+  </section>
+
+  <div id="toasts" class="toasts" aria-live="polite"></div>
+
   <section class="wrap how">
     <h2>How the real version works</h2>
     <div class="steps">
       <div><b>1. Phone line</b><p>Callers dial your normal number. A telephony service (for example Twilio) streams the call audio.</p></div>
       <div><b>2. Speech to text</b><p>The caller's speech is transcribed in real time.</p></div>
       <div><b>3. AI brain</b><p>An LLM (OpenAI or Claude) answers from your own FAQ and documents, and calls tools to check and book your calendar.</p></div>
-      <div><b>4. Your tools</b><p>Bookings go to Google Calendar, call notes to your CRM or sheet, and urgent calls transfer to a person.</p></div>
+      <div><b>4. Your tools</b><p>Bookings go to Google Calendar, call notes to your CRM or sheet, reminders go out by SMS (Twilio) and email, the doctor is alerted by SMS or Slack, and urgent calls transfer to a person.</p></div>
     </div>
     <p class="note"><strong>About this demo:</strong> it runs entirely in your browser with a rule-based engine, so it needs no phone line or API keys. The production version replaces the engine with an LLM and a phone service. Calendar availability here is sample data.</p>
   </section>

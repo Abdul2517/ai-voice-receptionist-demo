@@ -1,6 +1,7 @@
 /*
  * Receptionist engine: pure logic, no DOM. Runs in the browser and in Node (for tests).
- * Handles FAQ answers, appointment booking (slot filling), cancel, and human transfer.
+ * FAQ answers, appointment booking (slot filling with phone + reminder consent),
+ * cancel, callback requests, human transfer, staff notifications and a reminder outbox.
  */
 (function (root) {
   "use strict";
@@ -10,6 +11,7 @@
     agent: "Ava",
     phone: "(555) 010-2030",
     address: "42 Market Street, Springfield",
+    staff: { doctor: "Dr. Lee", phone: "+1 555 010 9999", email: "frontdesk@brightsmile.example" },
     // open/close hour per weekday (0 = Sunday). null = closed.
     hours: { 0: null, 1: [9, 17], 2: [9, 17], 3: [9, 17], 4: [9, 17], 5: [9, 17], 6: [9, 13] },
     services: {
@@ -33,6 +35,7 @@
     insurance: /\b(insurance|insured|coverage|covered|payment|pay|credit card|cash)\b/,
     emergency: /\b(emergency|urgent|swollen|swelling|bleeding|knocked out|broken tooth|toothache|tooth ache|severe pain|in pain)\b/,
     human: /\b(human|real person|receptionist|manager|representative|operator|transfer me|front desk)\b|(speak|talk) (to|with) (a |an |the )?(person|someone|dentist|doctor|human|staff|team)/,
+    callback: /\b(call me back|call back|callback|ring me back|phone me back)\b/,
     cancel: /\b(cancel|reschedule|call off)\b/,
     book: /\b(book|booking|appointment|appointments|schedule|reserve|availability|available|openings|slots?)\b|\b(i (want|need|would like|d like)|can i (get|have|see)|looking for)\b/,
     abort: /\b(never ?mind|forget it|stop|cancel that|start over)\b/,
@@ -41,6 +44,8 @@
     yes: /\b(yes|yeah|yep|sure|please|ok|okay|correct|right|go ahead)\b/,
     no: /\b(no|nope|nah)\b/,
   };
+
+  const WORD_DIGITS = { zero: 0, oh: 0, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9 };
 
   /* ---------- small helpers ---------- */
   function norm(t) {
@@ -78,16 +83,43 @@
   }
   const cap = (s) => s.replace(/\b[a-z]/g, (c) => c.toUpperCase());
   const joinList = (arr) => (arr.length <= 1 ? arr.join("") : arr.slice(0, -1).join(", ") + " or " + arr[arr.length - 1]);
+  const iso = (d) => (d ? new Date(d).toISOString() : null);
+  const dt = (s) => (s ? new Date(s) : null);
 
   const NOT_NAMES = new Set(["looking", "calling", "trying", "wondering", "hoping", "interested", "not", "just", "here", "fine", "good", "ok", "okay", "available", "free", "ready", "sure", "wanting", "needing", "going", "thinking", "also", "still"]);
+
+  /** Phone number from typed digits or spoken digits ("five five five one two..."). Returns a display string or null. */
+  function parsePhone(raw) {
+    const words = String(raw || "").toLowerCase().replace(/[^a-z0-9\s]/g, " ").split(/\s+/);
+    let digits = "";
+    for (const w of words) {
+      if (/^\d+$/.test(w)) digits += w;
+      else if (WORD_DIGITS[w] !== undefined) digits += WORD_DIGITS[w];
+    }
+    if (digits.length < 7 || digits.length > 15) return null;
+    if (digits.length === 10) return "(" + digits.slice(0, 3) + ") " + digits.slice(3, 6) + "-" + digits.slice(6);
+    return "+" + digits;
+  }
+  /** Email from typed text or speech ("sara dot khan at gmail dot com"). */
+  function parseEmail(raw) {
+    const re = /[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/;
+    const t = String(raw || "").toLowerCase().replace(/\s+at\s+/g, "@").replace(/\s+dot\s+/g, ".");
+    // try the text as said first; only then collapse spaces (for letters spelled out one by one)
+    const m = t.match(re) || t.replace(/\s+/g, "").match(re);
+    return m ? m[0] : null;
+  }
 
   /* ---------- engine ---------- */
   function createEngine(opts) {
     opts = opts || {};
     const nowFn = opts.now || (() => new Date());
     const booked = {}; // dayKey -> { minutes: name }
-    const s = { booking: null, pending: null, misses: 0, last: null };
+    const records = {}; // "dayKey|minutes" -> booking record
+    const inbox = []; // staff notifications
+    let nextId = 1;
+    const s = { booking: null, callback: null, pending: null, misses: 0, last: null };
 
+    /* ----- availability ----- */
     const slotsFor = (date) => {
       const h = CONFIG.hours[date.getDay()];
       if (!h) return [];
@@ -132,6 +164,93 @@
       }));
     }
 
+    /* ----- staff notifications ----- */
+    function notify(level, title, detail, via) {
+      inbox.push({ id: nextId++, at: nowFn(), level, title, detail, via: via || ["Dashboard"] });
+    }
+
+    /* ----- reminders ----- */
+    function channelsFor(rec) {
+      const ch = [];
+      if (rec.consent && rec.phone) ch.push("SMS");
+      if (rec.email) ch.push("Email");
+      return ch;
+    }
+    function msgText(rec, kind) {
+      const base = CONFIG.business + ", " + CONFIG.address;
+      if (kind === "Confirmation") return "Hi " + rec.name.split(" ")[0] + ", your " + rec.label + " is booked for " + rec.dateLabel + " at " + rec.timeLabel + " at " + base + ". Reply C to confirm or R to reschedule.";
+      if (kind === "24-hour reminder") return "Reminder: your " + rec.label + " is tomorrow at " + rec.timeLabel + " at " + base + ". Reply C to confirm or R to reschedule.";
+      if (kind === "2-hour reminder") return "See you soon: your " + rec.label + " is today at " + rec.timeLabel + " at " + base + ". Reply R if you cannot make it.";
+      return "Hi " + rec.name.split(" ")[0] + ", your " + rec.label + " on " + rec.dateLabel + " at " + rec.timeLabel + " has been cancelled. Call " + CONFIG.phone + " to book a new time.";
+    }
+    function addMsg(rec, kind, channel, at, sent) {
+      rec.msgs.push({
+        id: "m" + nextId++,
+        kind,
+        channel,
+        to: channel === "SMS" ? rec.phone : rec.email,
+        at,
+        sentAt: sent ? nowFn() : null,
+        text: msgText(rec, kind),
+      });
+    }
+    function buildMessages(rec) {
+      const now = nowFn();
+      const when = new Date(rec.date.getFullYear(), rec.date.getMonth(), rec.date.getDate(), 0, rec.time);
+      channelsFor(rec).forEach((ch) => {
+        addMsg(rec, "Confirmation", ch, now, true);
+        [["24-hour reminder", 24], ["2-hour reminder", 2]].forEach(([kind, hrs]) => {
+          const at = new Date(when.getTime() - hrs * 3600 * 1000);
+          if (at > now) addMsg(rec, kind, ch, at, false); // skip reminders that would already be in the past
+        });
+      });
+    }
+    function msgStatus(rec, m) {
+      if (m.sentAt) return "sent";
+      if (rec.cancelled) return "cancelled";
+      return m.at <= nowFn() ? "due" : "scheduled";
+    }
+
+    function makeRecord(b) {
+      const key = dayKey(b.date);
+      const rec = {
+        id: "b" + nextId++,
+        key,
+        time: b.time,
+        service: b.service,
+        label: CONFIG.services[b.service].label,
+        date: b.date,
+        dateLabel: longDay(b.date),
+        timeLabel: fmtTime(b.time),
+        name: b.name,
+        phone: b.phone,
+        consent: !!b.consent,
+        email: b.email || "",
+        createdAt: nowFn(),
+        cancelled: false,
+        msgs: [],
+      };
+      records[key + "|" + b.time] = rec;
+      booked[key] = booked[key] || {};
+      booked[key][b.time] = b.name;
+      buildMessages(rec);
+      notify("success", "New booking: " + rec.name, rec.label + " · " + rec.dateLabel + " " + rec.timeLabel + " · " + rec.phone + (rec.email ? " · " + rec.email : "") + (rec.consent || rec.email ? "" : " · NO REMINDER CHANNEL (patient declined)"), ["Dashboard", "Email to front desk", "Google Calendar event"]);
+      return rec;
+    }
+    function cancelRecord(key, m, how) {
+      const rec = records[key + "|" + m];
+      if (!(booked[key] && booked[key][m])) return null;
+      const name = booked[key][m];
+      delete booked[key][m];
+      if (s.last && s.last.key === key && s.last.time === m) s.last = null;
+      if (rec) {
+        rec.cancelled = true;
+        channelsFor(rec).forEach((ch) => addMsg(rec, "Cancellation notice", ch, nowFn(), true));
+        notify("warn", "Cancelled: " + rec.name, rec.label + " · " + rec.dateLabel + " " + rec.timeLabel + " (" + how + "). The slot is free again.", ["Dashboard", "Email to front desk", "Google Calendar update"]);
+      }
+      return { name, label: rec ? rec.label : "appointment", dateLabel: rec ? rec.dateLabel : "", timeLabel: rec ? rec.timeLabel : fmtTime(m) };
+    }
+
     /* ----- parsing ----- */
     function parseService(text) {
       for (const k in CONFIG.services) if (CONFIG.services[k].re.test(text)) return k;
@@ -141,7 +260,7 @@
       const now = nowFn();
       if (/\btoday\b/.test(text)) return startOfDay(now);
       if (/\btomorrow\b/.test(text)) return addDays(now, 1);
-      const m = text.match(/\b(sun|mon|tue|tues|wed|thu|thur|thurs|fri|sat)[a-z]*\b/);
+      const m = text.match(/\b(sunday|monday|tuesday|wednesday|thursday|friday|saturday|sun|mon|tues|tue|wed|thurs|thur|thu|fri|sat)\b/);
       if (m) {
         const idx = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"].indexOf(m[1].slice(0, 3));
         if (idx >= 0) {
@@ -181,7 +300,7 @@
       return h * 60 + min;
     }
     function parseName(raw, expecting, parsedOther) {
-      const m = raw.match(/\b(?:my name is|name'?s|name is|i am|i'm|im|this is|it'?s|call me)\s+([A-Za-z][A-Za-z'-]*(?:\s+[A-Za-z][A-Za-z'-]*)?)/i);
+      const m = raw.match(/\b(?:my name is|name'?s|name is|i am|i'm|im|this is|it'?s|call me(?! back))\s+([A-Za-z][A-Za-z'-]*(?:\s+[A-Za-z][A-Za-z'-]*)?)/i);
       if (m) {
         const words = m[1].split(/\s+/).filter((w) => !NOT_NAMES.has(w.toLowerCase()));
         if (words.length && !NOT_NAMES.has(m[1].split(/\s+/)[0].toLowerCase())) return cap(words.join(" ").toLowerCase());
@@ -216,6 +335,27 @@
       }
       const name = parseName(raw, b.expect === "name", parsedOther);
       if (name) b.name = name;
+
+      if (b.expect === "phone") {
+        const ph = parsePhone(raw);
+        if (ph) b.phone = ph;
+        else b.issue = "Sorry, I couldn't catch a full phone number. Please say it digit by digit, with the area code.";
+      } else if (!b.phone && b.name) {
+        const ph = parsePhone(raw);
+        if (ph) b.phone = ph;
+      }
+      if (b.expect === "consent") {
+        if (RE.yes.test(text) && !RE.no.test(text)) b.consent = true;
+        else if (RE.no.test(text)) b.consent = false;
+        else b.issue = "Sorry, was that a yes or a no?";
+      }
+      if (b.expect === "email") {
+        const em = parseEmail(raw);
+        if (em) b.email = em;
+        else if (RE.no.test(text) || /\b(skip|none|nothing)\b/.test(text)) b.email = null;
+        else b.issue = "I didn't catch a valid email address. Please say it again, or say no to skip.";
+      }
+
       // validate time against the chosen day
       if (b.date && b.time !== null) {
         const st = slotStatus(b.date, b.time);
@@ -258,15 +398,57 @@
         b.expect = "name";
         return issue + "Got it. May I have your name for the booking?";
       }
+      if (!b.phone) {
+        b.expect = "phone";
+        return issue + "Thanks, " + b.name.split(" ")[0] + ". What's the best mobile number to reach you on? I'll use it for your confirmation and reminder.";
+      }
+      if (b.consent === null) {
+        b.expect = "consent";
+        return issue + "Is it okay if we text " + b.phone + " with a confirmation and a reminder before your visit? You can say yes or no.";
+      }
+      if (b.email === undefined) {
+        b.expect = "email";
+        return issue + "Would you like them by email too? Say your email address, or say no.";
+      }
       // complete: book it
-      const key = dayKey(b.date);
-      booked[key] = booked[key] || {};
-      booked[key][b.time] = b.name;
-      const done = { service: b.service, label: CONFIG.services[b.service].label, date: b.date, dateLabel: longDay(b.date), time: b.time, timeLabel: fmtTime(b.time), name: b.name };
-      s.last = { key, time: b.time, info: done };
+      const rec = makeRecord(b);
+      const done = { id: rec.id, service: rec.service, label: rec.label, date: rec.date, dateLabel: rec.dateLabel, time: rec.time, timeLabel: rec.timeLabel, name: rec.name, phone: rec.phone, email: rec.email, consent: rec.consent };
+      s.last = { key: rec.key, time: rec.time, info: done };
       s.booking = null;
       events.push({ type: "booked", booking: done });
-      return "You're booked, " + b.name + ": " + done.label + " on " + done.dateLabel + " at " + done.timeLabel + ". We'll send a reminder the day before. Is there anything else I can help with?";
+      const ch = channelsFor(rec);
+      const how = ch.length ? "I'm sending your confirmation by " + ch.join(" and ").toLowerCase() + " now, and a reminder before your visit." : "I won't send any reminders, as you asked, so please note the time.";
+      return "You're booked, " + rec.name + ": " + rec.label + " on " + rec.dateLabel + " at " + rec.timeLabel + ". " + how + " Is there anything else I can help with?";
+    }
+
+    /* ----- callback flow ----- */
+    function callbackStep(raw, text, c, events) {
+      const issue = c.issue ? c.issue + " " : "";
+      c.issue = null;
+      const name = parseName(raw, c.expect === "name", false);
+      if (name) c.name = name;
+      if (c.expect === "phone" || (c.name && !c.phone)) {
+        const ph = parsePhone(raw);
+        if (ph) c.phone = ph;
+        else if (c.expect === "phone") c.issue = "Sorry, I couldn't catch a full number. Please say it digit by digit.";
+      }
+      if (c.issue) {
+        const i = c.issue + " ";
+        c.issue = null;
+        return i + "What number should the front desk call?";
+      }
+      if (!c.name) {
+        c.expect = "name";
+        return issue + "Of course. May I have your name?";
+      }
+      if (!c.phone) {
+        c.expect = "phone";
+        return issue + "Thanks, " + c.name.split(" ")[0] + ". What number should the front desk call you back on?";
+      }
+      notify("warn", "Callback requested: " + c.name, c.phone + ". Call back during opening hours.", ["Dashboard", "SMS to " + CONFIG.staff.doctor + "'s team", "Email to front desk"]);
+      s.callback = null;
+      events.push({ type: "callback", name: c.name, phone: c.phone });
+      return "Done, " + c.name + ". The front desk will call you back on " + c.phone + " during opening hours. Is there anything else?";
     }
 
     function priceAnswer(text) {
@@ -275,9 +457,7 @@
       const list = Object.values(CONFIG.services).map((v) => v.label + " " + v.price);
       return "Our prices: " + joinList(list) + ". Would you like to book?";
     }
-    function hoursAnswer() {
-      return "We're open Monday to Friday, 9 am to 5 pm, and Saturday 9 am to 1 pm. We're closed on Sundays.";
-    }
+    const hoursAnswer = () => "We're open Monday to Friday, 9 am to 5 pm, and Saturday 9 am to 1 pm. We're closed on Sundays.";
 
     function handle(raw) {
       const text = norm(raw);
@@ -290,20 +470,35 @@
 
       // human transfer always wins
       if (RE.human.test(text)) {
+        const ctx = s.booking && s.booking.name ? " (caller: " + s.booking.name + (s.booking.phone ? ", " + s.booking.phone : "") + ")" : "";
         s.booking = null;
+        s.callback = null;
         s.pending = null;
+        notify("urgent", "Caller asked for a person", "Call transferred live to the front desk" + ctx + ".", ["Phone rings at front desk", "Dashboard"]);
         events.push({ type: "transfer" });
         return out("Of course. I'm transferring you to our front desk now. Please hold.", "transfer");
       }
 
       // pending yes/no (emergency or fallback transfer offer)
       if (s.pending === "transfer") {
+        const wasEmergency = s.pendingEmergency;
         s.pending = null;
+        s.pendingEmergency = false;
         if (RE.yes.test(text) && !RE.no.test(text)) {
+          notify("urgent", wasEmergency ? "EMERGENCY: caller transferred to on-call dentist" : "Caller transferred to the front desk", "Call transferred live.", ["SMS to " + CONFIG.staff.doctor + " " + CONFIG.staff.phone, "Phone call to on-call dentist", "Dashboard"]);
           events.push({ type: "transfer" });
           return out("Connecting you to the on-call team now. Please hold.", "transfer");
         }
         if (RE.no.test(text)) return out("No problem. Is there anything else I can help with?", "decline");
+      }
+
+      // inside a callback request
+      if (s.callback) {
+        if (RE.abort.test(text)) {
+          s.callback = null;
+          return out("No problem. Anything else I can help with?", "abort");
+        }
+        return out(callbackStep(raw, text, s.callback, events), "callback");
       }
 
       // inside a booking
@@ -318,14 +513,19 @@
 
       if (RE.emergency.test(text)) {
         s.pending = "transfer";
+        s.pendingEmergency = true;
         return out("I'm sorry to hear that. For a dental emergency I can connect you to our on-call dentist right now. Shall I transfer you?", "emergency");
+      }
+
+      if (RE.callback.test(text)) {
+        s.callback = { name: null, phone: null, expect: null, issue: null };
+        return out(callbackStep(raw, text, s.callback, events), "callback");
       }
 
       if (RE.cancel.test(text)) {
         if (s.last && booked[s.last.key] && booked[s.last.key][s.last.time]) {
           const info = s.last.info;
-          delete booked[s.last.key][s.last.time];
-          s.last = null;
+          cancelRecord(s.last.key, s.last.time, "by phone");
           events.push({ type: "cancelled", booking: info });
           return out("Done. I've cancelled your " + info.label + " on " + info.dateLabel + " at " + info.timeLabel + ". Would you like to book a new time?", "cancel");
         }
@@ -337,7 +537,7 @@
 
       const svc = parseService(text);
       if (RE.book.test(text) || svc || parseDay(text) || parseTime(text, false) !== null) {
-        s.booking = { service: null, date: null, time: null, name: null, expect: null, issue: null };
+        s.booking = { service: null, date: null, time: null, name: null, phone: null, consent: null, email: undefined, expect: null, issue: null };
         fill(raw, text, s.booking);
         return out(nextPrompt(s.booking, events), "book");
       }
@@ -356,23 +556,87 @@
         s.misses = 0;
         return out("I'm having trouble with that one. Would you like me to transfer you to the front desk?", "fallback");
       }
-      return out("Sorry, I didn't catch that. I can book appointments and answer questions about hours, prices, location and insurance.", "fallback");
+      return out("Sorry, I didn't catch that. I can book appointments, take a callback request, and answer questions about hours, prices, location and insurance.", "fallback");
     }
 
-    // cancel a booking made in this session straight from the calendar
+    // cancel a booking straight from the calendar
     function cancelSlot(date, m) {
-      const k = dayKey(date);
-      if (!(booked[k] && booked[k][m])) return null;
-      const name = booked[k][m];
-      delete booked[k][m];
-      if (s.last && s.last.key === k && s.last.time === m) s.last = null;
-      return { name, dateLabel: longDay(date), timeLabel: fmtTime(m) };
+      return cancelRecord(dayKey(date), m, "from the calendar");
     }
 
-    return { handle, calendar, cancelSlot, config: CONFIG, state: s };
+    /* ----- views for the clinic dashboard ----- */
+    const bookings = () =>
+      Object.values(records)
+        .slice()
+        .sort((a, b) => a.date - b.date || a.time - b.time)
+        .map((r) => ({ id: r.id, name: r.name, phone: r.phone, email: r.email, consent: r.consent, label: r.label, dateLabel: r.dateLabel, timeLabel: r.timeLabel, date: r.date, time: r.time, createdAt: r.createdAt, status: r.cancelled ? "cancelled" : "booked", reminderChannels: channelsFor(r) }));
+    function outbox() {
+      const rows = [];
+      Object.values(records).forEach((r) =>
+        r.msgs.forEach((m) => rows.push({ id: m.id, patient: r.name, kind: m.kind, channel: m.channel, to: m.to, at: m.at, sentAt: m.sentAt, status: msgStatus(r, m), text: m.text }))
+      );
+      return rows.sort((a, b) => a.at - b.at);
+    }
+    function markSent(id) {
+      for (const r of Object.values(records)) {
+        const m = r.msgs.find((x) => x.id === id);
+        if (m && !m.sentAt && !r.cancelled) {
+          m.sentAt = nowFn();
+          notify("info", m.kind + " sent to " + r.name, m.channel + " to " + m.to + " (simulated send)", ["Dashboard"]);
+          return true;
+        }
+      }
+      return false;
+    }
+
+    /* ----- save / load (so the demo survives a page reload) ----- */
+    function exportState() {
+      return JSON.stringify({
+        v: 1,
+        nextId,
+        inbox: inbox.map((n) => ({ ...n, at: iso(n.at) })),
+        records: Object.values(records).map((r) => ({ ...r, date: iso(r.date), createdAt: iso(r.createdAt), msgs: r.msgs.map((m) => ({ ...m, at: iso(m.at), sentAt: iso(m.sentAt) })) })),
+      });
+    }
+    function importState(json) {
+      try {
+        const d = JSON.parse(json);
+        if (!d || d.v !== 1) return false;
+        nextId = d.nextId || 1;
+        inbox.length = 0;
+        d.inbox.forEach((n) => inbox.push({ ...n, at: dt(n.at) }));
+        Object.keys(records).forEach((k) => delete records[k]);
+        Object.keys(booked).forEach((k) => delete booked[k]);
+        d.records.forEach((r) => {
+          const rec = { ...r, date: dt(r.date), createdAt: dt(r.createdAt), msgs: r.msgs.map((m) => ({ ...m, at: dt(m.at), sentAt: dt(m.sentAt) })) };
+          records[rec.key + "|" + rec.time] = rec;
+          if (!rec.cancelled) {
+            booked[rec.key] = booked[rec.key] || {};
+            booked[rec.key][rec.time] = rec.name;
+          }
+        });
+        return true;
+      } catch (e) {
+        return false;
+      }
+    }
+
+    return {
+      handle,
+      calendar,
+      cancelSlot,
+      bookings,
+      outbox,
+      markSent,
+      inbox: () => inbox.slice().reverse(),
+      exportState,
+      importState,
+      config: CONFIG,
+      state: s,
+    };
   }
 
-  const api = { createEngine, CONFIG, fmtTime, fmtDay };
+  const api = { createEngine, CONFIG, fmtTime, fmtDay, parsePhone, parseEmail };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.Receptionist = api;
 })(typeof window !== "undefined" ? window : globalThis);

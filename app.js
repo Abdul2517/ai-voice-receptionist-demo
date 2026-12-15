@@ -12,6 +12,162 @@
   let listening = false;
   let calDays = 3;
   const logEntries = [];
+  let tab = "inbox";
+  let seen = 0; // how many staff notifications have been viewed
+  let toastedUpTo = 0;
+  const KEY = "avr.demo.v1";
+
+  /* ---------- saving (browser storage) ---------- */
+  function persist() {
+    try {
+      localStorage.setItem(KEY, JSON.stringify({ engine: engine.exportState(), calls: logEntries, seen }));
+      $("saveNote").textContent = "Saved in this browser · " + new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    } catch (e) {
+      $("saveNote").textContent = "Browser storage is off, so data lasts only until you close this page. CSV download still works.";
+    }
+  }
+  function restore() {
+    try {
+      const d = JSON.parse(localStorage.getItem(KEY) || "null");
+      if (!d || !engine.importState(d.engine)) return;
+      (d.calls || []).forEach((c) => logEntries.push(c));
+      seen = Math.min(d.seen || 0, engine.inbox().length);
+    } catch (e) { /* ignore corrupt saved data */ }
+    toastedUpTo = engine.inbox().length;
+  }
+
+  /* ---------- CSV download ---------- */
+  function csvCell(v) {
+    let t = v === null || v === undefined ? "" : String(v);
+    // stop spreadsheet formula injection from text the caller typed (phone numbers like +44... are fine)
+    if (/^[=+\-@\t\r]/.test(t) && !/^\+\d[\d\s()-]*$/.test(t)) t = "'" + t;
+    return '"' + t.replace(/"/g, '""') + '"';
+  }
+  function downloadCSV(filename, rows) {
+    const csv = "﻿" + rows.map((r) => r.map(csvCell).join(",")).join("\r\n"); // BOM so Excel reads UTF-8
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  }
+  const fmtWhen = (d) => (d ? new Date(d).toLocaleString([], { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "");
+  const stamp = () => new Date().toISOString().slice(0, 10);
+
+  function el(tag, cls, text) {
+    const n = document.createElement(tag);
+    if (cls) n.className = cls;
+    if (text !== undefined) n.textContent = text;
+    return n;
+  }
+
+  /* ---------- clinic view ---------- */
+  function renderClinic() {
+    const inbox = engine.inbox(), pats = engine.bookings(), box = engine.outbox();
+    const unread = Math.max(0, inbox.length - seen);
+    const names = { inbox: "🔔 Notifications (" + inbox.length + ")", patients: "👤 Patients (" + pats.length + ")", outbox: "✉️ Reminders (" + box.length + ")" };
+    document.querySelectorAll("[data-tab]").forEach((b) => {
+      b.textContent = names[b.dataset.tab];
+      b.classList.toggle("on", b.dataset.tab === tab);
+    });
+    const dot = $("unread");
+    dot.hidden = unread === 0;
+    dot.textContent = unread;
+    const body = $("clinicBody");
+    body.innerHTML = "";
+    const count = { inbox: inbox.length, patients: pats.length, outbox: box.length }[tab];
+    $("csvBtn").disabled = !count;
+    $("csvBtn").textContent = "Download " + { inbox: "notifications", patients: "patients", outbox: "reminders" }[tab] + " CSV";
+
+    if (!count) {
+      body.appendChild(el("div", "empty-box", { inbox: "No notifications yet. Book an appointment, ask for a person or request a callback, and the doctor's alert appears here.", patients: "No patients yet. Book an appointment and the patient's contact details are saved here.", outbox: "No reminders yet. When a patient agrees to SMS or gives an email, the confirmation and reminders are queued here." }[tab]));
+      return;
+    }
+    if (tab === "inbox") {
+      inbox.forEach((n) => {
+        const it = el("div", "item " + n.level);
+        const top = el("div", "top-row");
+        top.append(el("strong", "", n.title), el("span", "when", fmtWhen(n.at)));
+        it.append(top, el("p", "", n.detail));
+        const row = el("div", "chip-row");
+        n.via.forEach((v) => row.appendChild(el("span", "via", v)));
+        it.appendChild(row);
+        body.appendChild(it);
+      });
+    } else if (tab === "patients") {
+      const wrap = el("div", "tbl-wrap");
+      const t = el("table", "tbl");
+      const head = el("tr");
+      ["Patient", "Phone", "Email", "Service", "Appointment", "Reminders by", "Status"].forEach((h) => head.appendChild(el("th", "", h)));
+      t.appendChild(el("thead")).appendChild(head);
+      const tb = el("tbody");
+      pats.forEach((p) => {
+        const tr = el("tr");
+        [p.name, p.phone, p.email || "none", p.label, p.dateLabel + " " + p.timeLabel, p.reminderChannels.length ? p.reminderChannels.join(" + ") : "none"].forEach((v) => tr.appendChild(el("td", "", v)));
+        const st = el("td");
+        st.appendChild(el("span", "pill " + p.status, p.status));
+        tr.appendChild(st);
+        tb.appendChild(tr);
+      });
+      t.appendChild(tb);
+      wrap.appendChild(t);
+      body.appendChild(wrap);
+    } else {
+      box.forEach((m) => {
+        const it = el("div", "item " + (m.status === "sent" ? "success" : m.status === "cancelled" ? "warn" : "info"));
+        const top = el("div", "top-row");
+        top.append(el("strong", "", m.kind + " · " + m.channel + " → " + m.patient), el("span", "pill " + m.status, m.status));
+        it.appendChild(top);
+        it.appendChild(el("p", "", "To " + m.to + " · " + (m.sentAt ? "sent " + fmtWhen(m.sentAt) : "goes out " + fmtWhen(m.at))));
+        const det = el("details");
+        det.append(el("summary", "", "Message text"), el("p", "", m.text));
+        it.appendChild(det);
+        if (m.status === "scheduled" || m.status === "due") {
+          const b = el("button", "btn ghost small", "Send now (simulate)");
+          b.type = "button";
+          b.addEventListener("click", () => {
+            engine.markSent(m.id);
+            afterChange();
+          });
+          b.style.marginTop = "8px";
+          it.appendChild(b);
+        }
+        body.appendChild(it);
+      });
+    }
+  }
+  // alerts count as read only when the user opens the Clinic view or its notifications tab
+  function markSeen() {
+    seen = engine.inbox().length;
+    renderClinic();
+    persist();
+  }
+
+  function toast(n) {
+    const box = $("toasts");
+    const t = el("div", "toast " + n.level);
+    t.append(el("b", "", "🔔 " + n.title), el("span", "", n.detail));
+    t.addEventListener("click", () => {
+      t.remove();
+      actions.clinic();
+    });
+    box.appendChild(t);
+    while (box.children.length > 3) box.firstChild.remove();
+    setTimeout(() => t.remove(), 7000);
+  }
+
+  // one place that refreshes everything after the engine changed
+  function afterChange() {
+    const inbox = engine.inbox(); // newest first
+    const fresh = inbox.length - toastedUpTo;
+    for (let i = Math.min(fresh, 3) - 1; i >= 0; i--) toast(inbox[i]);
+    toastedUpTo = inbox.length;
+    renderCalendar();
+    renderClinic();
+    persist();
+  }
 
   /* ---------- helpers ---------- */
   function flash(el) {
@@ -77,7 +233,7 @@
       call.outcome = "cancelled";
       call.summary = "Cancelled " + r.dateLabel + " " + r.timeLabel;
     }
-    renderCalendar();
+    afterChange();
   }
 
   function renderStats() {
@@ -202,6 +358,7 @@
       transcript: c.transcript,
     });
     renderLog();
+    persist();
     addMsg(reason || "Call ended.", "sys");
     flash($("logCard"));
   }
@@ -231,9 +388,9 @@
       }
     });
     setTimeout(() => {
+      afterChange(); // refresh calendar and clinic view, toast any new staff alert, save
       if (!call) return; // call was ended or the demo was reset meanwhile
       botSay(res.reply);
-      renderCalendar();
       if (res.events.some((e) => e.type === "transfer")) setTimeout(() => endCall("Call transferred to a human. In the real system your team's phone rings here."), 1200);
       else if (res.events.some((e) => e.type === "intent" && e.name === "bye")) setTimeout(() => endCall("Caller said goodbye. Call ended."), 1200);
     }, 350);
@@ -259,6 +416,12 @@
       const first = $("log").querySelector("details");
       if (first) first.open = true;
     },
+    clinic() {
+      tab = "inbox";
+      scrollToEl($("clinicCard"));
+      flash($("clinicCard"));
+      markSeen();
+    },
     handoff() {
       scrollToEl($("chat"));
       if (call) endCall("Starting a new call to show the hand-off.");
@@ -280,27 +443,41 @@
 
   $("exportBtn").addEventListener("click", () => {
     if (!logEntries.length) return;
-    const esc = (v) => '"' + String(v).replace(/"/g, '""') + '"';
     const rows = [["time", "duration", "outcome", "summary", "transcript"]].concat(
       logEntries.map((e) => [e.time, e.duration, e.outcome, e.summary, e.transcript.map((t) => (t.who === "me" ? "Caller: " : "Ava: ") + t.text).join(" | ")])
     );
-    const csv = rows.map((r) => r.map(esc).join(",")).join("\r\n");
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
-    a.download = "call-log.csv";
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    downloadCSV("call-log-" + stamp() + ".csv", rows);
+  });
+
+  document.querySelector("#clinicCard .seg").addEventListener("click", (e) => {
+    const b = e.target.closest("button[data-tab]");
+    if (!b) return;
+    tab = b.dataset.tab;
+    if (tab === "inbox") markSeen();
+    else renderClinic();
+  });
+
+  $("csvBtn").addEventListener("click", () => {
+    if (tab === "inbox") {
+      downloadCSV("staff-notifications-" + stamp() + ".csv", [["time", "level", "title", "detail", "sent_via"]].concat(engine.inbox().map((n) => [new Date(n.at).toISOString(), n.level, n.title, n.detail, n.via.join(" + ")])));
+    } else if (tab === "patients") {
+      downloadCSV("patients-and-bookings-" + stamp() + ".csv", [["patient", "phone", "email", "sms_consent", "service", "appointment_date", "appointment_time", "status", "reminders_by", "booked_at"]].concat(engine.bookings().map((p) => [p.name, p.phone, p.email, p.consent ? "yes" : "no", p.label, p.dateLabel, p.timeLabel, p.status, p.reminderChannels.join(" + "), new Date(p.createdAt).toISOString()])));
+    } else {
+      downloadCSV("reminders-" + stamp() + ".csv", [["patient", "type", "channel", "to", "scheduled_for", "status", "sent_at", "message"]].concat(engine.outbox().map((m) => [m.patient, m.kind, m.channel, m.to, new Date(m.at).toISOString(), m.status, m.sentAt ? new Date(m.sentAt).toISOString() : "", m.text])));
+    }
   });
 
   $("resetBtn").addEventListener("click", () => {
     if (call) endCall();
     logEntries.length = 0;
     engine = createEngine();
+    seen = 0;
+    toastedUpTo = 0;
+    try { localStorage.removeItem(KEY); } catch (e) { /* storage off */ }
     chat.innerHTML = '<p class="hint">Demo reset. Press <strong>Start call</strong> to try again.</p>';
-    renderCalendar();
     renderLog();
+    afterChange();
+    $("saveNote").textContent = "Saved data cleared.";
   });
 
   /* ---------- wiring ---------- */
@@ -326,6 +503,9 @@
     if (b) say(b.dataset.say);
   });
 
+  restore();
   renderCalendar();
   renderLog();
+  renderClinic();
+  persist();
 })();
