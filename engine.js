@@ -272,6 +272,33 @@
       }
       return null;
     }
+    const MONTH_RE = "(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)";
+    // "17", "17th", "the 17th", "17 dec", "dec 17", "17th of december" -> the next matching date within 60 days
+    function parseDateNum(text, expectBare) {
+      let day = null, mon = null, m;
+      if ((m = text.match(new RegExp("\\b(\\d{1,2})(?:st|nd|rd|th)?(?: of)? " + MONTH_RE + "\\b")))) { day = +m[1]; mon = m[2]; }
+      else if ((m = text.match(new RegExp("\\b" + MONTH_RE + " (\\d{1,2})(?:st|nd|rd|th)?\\b")))) { mon = m[1]; day = +m[2]; }
+      else if ((m = text.match(/\b(\d{1,2})(?:st|nd|rd|th)\b/))) day = +m[1];
+      else if (expectBare && (m = text.match(/^\D*(\d{1,2})\D*$/))) day = +m[1];
+      if (!day || day < 1 || day > 31) return null;
+      const mi = mon ? MONTHS.findIndex((x) => x.toLowerCase() === mon.slice(0, 3)) : -1;
+      for (let i = 0; i < 60; i++) {
+        const d = addDays(nowFn(), i);
+        if (d.getDate() === day && (mi < 0 || d.getMonth() === mi)) return d;
+      }
+      return null;
+    }
+    const WORD_HOURS = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12 };
+    function parseSpokenTime(text) {
+      const m = text.match(/\b(?:(half past|quarter past|quarter to) )?(one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)(?: o'?clock)?(?: (thirty|fifteen))?(?: (am|pm))?\b/);
+      if (!m) return null;
+      let h = WORD_HOURS[m[2]];
+      const min = m[1] === "half past" ? 30 : m[1] === "quarter past" ? 15 : m[1] === "quarter to" ? -15 : m[3] === "thirty" ? 30 : m[3] === "fifteen" ? 15 : 0;
+      if (m[4] === "pm" && h < 12) h += 12;
+      else if (m[4] === "am" && h === 12) h = 0;
+      else if (!m[4] && h < 8) h += 12; // "two" means 2 pm at a dental office
+      return h * 60 + min;
+    }
     function parseTime(text, expectBare) {
       if (/\b(noon|midday)\b/.test(text)) return 12 * 60;
       let m = text.match(/\b(\d{1,2})(?::(\d{2}))?\s*(am|pm)\b/);
@@ -291,7 +318,7 @@
         min = +m[2];
       } else {
         m = text.match(/\bat (\d{1,2})\b/) || (expectBare ? text.match(/^\D*(\d{1,2})\D*$/) : null);
-        if (!m) return null;
+        if (!m) return expectBare ? parseSpokenTime(text) : null;
         h = +m[1];
         min = 0;
       }
@@ -320,7 +347,7 @@
         b.service = svc;
         parsedOther = true;
       }
-      const d = parseDay(text);
+      const d = parseDay(text) || parseDateNum(text, b.expect === "day");
       if (d) {
         parsedOther = true;
         if (!CONFIG.hours[d.getDay()]) {
@@ -355,6 +382,10 @@
         else if (RE.no.test(text) || /\b(skip|none|nothing)\b/.test(text)) b.email = null;
         else b.issue = "I didn't catch a valid email address. Please say it again, or say no to skip.";
       }
+
+      // the caller answered the last question with something we could not use: say so instead of repeating silently
+      const got = { service: b.service, day: b.date, time: b.time !== null, name: b.name };
+      if (b.expect in got && !got[b.expect] && !parsedOther && !b.issue) b.issue = "Sorry, I didn't catch that.";
 
       // validate time against the chosen day
       if (b.date && b.time !== null) {

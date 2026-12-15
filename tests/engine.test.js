@@ -248,4 +248,48 @@ t("save and load: bookings, messages and inbox survive a reload", () => {
   assert(!createEngine({ now: NOW }).importState("not json"));
 });
 
+t("a day given as a number is understood (the bug: '17' was ignored)", () => {
+  for (const say of ["17", "the 17th", "17 dec", "dec 17", "17th of December"]) {
+    const e = createEngine({ now: NOW });
+    e.handle("book a cleaning");
+    const r = e.handle(say);
+    assert(/What time on Thursday 17 Dec/.test(r.reply), say + " -> " + r.reply);
+  }
+});
+
+t("an answer that cannot be understood is acknowledged, not silently repeated", () => {
+  const e = createEngine({ now: NOW });
+  e.handle("book a cleaning");
+  const r = e.handle("whenever really");
+  assert(/didn't catch that/.test(r.reply) && /Which day/.test(r.reply), r.reply);
+  const r2 = e.handle("banana");
+  assert(/didn't catch that/.test(r2.reply), r2.reply);
+});
+
+t("a closed date by number is refused", () => {
+  const e = createEngine({ now: NOW });
+  e.handle("book a cleaning");
+  const r = e.handle("20 dec"); // Sunday
+  assert(/closed on Sundays/.test(r.reply), r.reply);
+});
+
+t("spoken times are understood only when a time was asked for", () => {
+  for (const [say, label] of [["half past two", "2:30 pm"], ["around ten", "10:00 am"], ["quarter to three", "2:45 pm"], ["nine thirty", "9:30 am"]]) {
+    const e = createEngine({ now: NOW });
+    e.handle("book a cleaning on friday");
+    const r = e.handle(say);
+    assert(/name|already taken|not open/.test(r.reply), say + " -> " + r.reply);
+  }
+  const e = createEngine({ now: NOW });
+  const r = e.handle("I need one cleaning");
+  assert(/Which day/.test(r.reply), "'one' must not become 1 o'clock: " + r.reply);
+});
+
+t("giving other details while asked for the service is not 'didn't catch that'", () => {
+  const e = createEngine({ now: NOW });
+  e.handle("book");
+  const r = e.handle("thursday");
+  assert(!/didn't catch/.test(r.reply) && /Which service/.test(r.reply), r.reply);
+});
+
 console.log("\n" + n + " tests passed");

@@ -56,7 +56,7 @@ node tests/engine.test.js
 - `engine.js`: conversation and booking logic (no DOM, runs in the browser and in Node)
 - `app.js`: user interface, speech recognition, speech synthesis, call log
 - `index.html`, `style.css`: page
-- `tests/engine.test.js`: 25 conversation, booking, reminder and save/load tests
+- `tests/engine.test.js`: 30 conversation, booking, reminder and save/load tests
 
 ## Need one for your business?
 
