@@ -1,0 +1,53 @@
+# AI Voice Receptionist (live demo)
+
+A working demo of an AI receptionist for a small business. A caller can **talk or type**, get answers from a FAQ, **book, and cancel appointments** on a live calendar, ask for a human, and see every call **logged with a transcript and outcome**.
+
+The demo business is a dental clinic ("Bright Smile Dental"), but the same flow fits salons, clinics, repair shops, law offices and any business that loses calls.
+
+## What it does
+
+- Answers common questions: opening hours, location, prices, services, insurance
+- Books appointments by conversation: service, day, time and name, in any order or all in one sentence
+- Checks availability: refuses closed days, times outside opening hours and taken slots, and offers free alternatives
+- Cancels a booking made during the call
+- Detects emergencies and offers a transfer to a human
+- Hands over to a person whenever the caller asks
+- Logs every call: outcome, duration and full transcript
+- Voice input and spoken replies in the browser (Chrome or Edge); typing works everywhere
+
+## What is real and what is simulated
+
+| Part | In this demo | In a production system |
+|---|---|---|
+| Phone line | Browser microphone | Your phone number through a telephony provider such as Twilio |
+| Understanding | Rule-based engine in `engine.js` | LLM (OpenAI or Claude) answering from your own FAQ and documents |
+| Calendar | Sample data in the page | Google Calendar or your booking system |
+| Call log | Kept in the page | Your CRM, a sheet or a database |
+
+The booking logic (slot filling, availability checks, cancel, hand-off) is real and covered by tests. The calendar availability is sample data, and no data leaves your browser.
+
+## Run it
+
+No build step and no API keys.
+
+```bash
+python -m http.server 8765      # or any static server
+# open http://localhost:8765
+```
+
+Run the tests (Node 18 or newer):
+
+```bash
+node tests/engine.test.js
+```
+
+## Files
+
+- `engine.js`: conversation and booking logic (no DOM, runs in the browser and in Node)
+- `app.js`: user interface, speech recognition, speech synthesis, call log
+- `index.html`, `style.css`: page
+- `tests/engine.test.js`: 14 conversation tests
+
+## Need one for your business?
+
+I build AI voice agents and chatbots connected to your calendar, CRM and phone line. Message me on Upwork with your business type and I will tell you what is possible, how long it takes and what it costs.

@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AI Voice Receptionist Demo | Answers calls and books appointments</title>
+  <meta name="description" content="Live demo of an AI voice receptionist: talk or type, get answers from a FAQ, book appointments on a live calendar, and see every call logged.">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="top">
+    <div class="wrap top-in">
+      <div>
+        <p class="eyebrow">Live demo</p>
+        <h1>AI Voice Receptionist</h1>
+        <p class="sub">Answers calls, replies from your FAQ, books appointments and logs every call. Try it as a patient of <strong>Bright Smile Dental</strong>.</p>
+      </div>
+      <ul class="badges" aria-label="What this demo shows">
+        <li>Voice + text</li>
+        <li>Live calendar</li>
+        <li>Call log</li>
+        <li>Human hand-off</li>
+      </ul>
+    </div>
+  </header>
+
+  <main class="wrap grid">
+    <section class="card phone" aria-label="Call">
+      <div class="phone-head">
+        <div class="avatar" aria-hidden="true">A</div>
+        <div>
+          <strong>Ava</strong> <span class="muted">virtual receptionist</span>
+          <div id="status" class="status" role="status">Not in a call</div>
+        </div>
+        <button id="callBtn" class="btn primary" type="button">Start call</button>
+      </div>
+
+      <div id="chat" class="chat" aria-live="polite">
+        <p class="hint">Press <strong>Start call</strong>, then talk with the microphone or type. Voice input works in Chrome and Edge; typing works everywhere.</p>
+      </div>
+
+      <div class="chips" id="chips" aria-label="Try saying">
+        <button type="button" data-say="I'd like to book a cleaning">Book a cleaning</button>
+        <button type="button" data-say="What are your opening hours?">Opening hours</button>
+        <button type="button" data-say="How much is whitening?">Whitening price</button>
+        <button type="button" data-say="Do you take insurance?">Insurance</button>
+        <button type="button" data-say="I have a toothache">Emergency</button>
+        <button type="button" data-say="Can I speak to a person?">Talk to a human</button>
+      </div>
+
+      <form id="form" class="composer" autocomplete="off">
+        <button id="mic" class="icon" type="button" aria-label="Speak" title="Speak">🎤</button>
+        <input id="input" type="text" placeholder="Type what you would say..." aria-label="Message">
+        <button class="btn primary" type="submit">Send</button>
+      </form>
+      <label class="toggle"><input id="voiceOut" type="checkbox" checked> Ava speaks her replies</label>
+    </section>
+
+    <section class="side">
+      <div class="card" aria-label="Calendar">
+        <div class="card-head">
+          <h2>Live calendar</h2>
+          <span class="legend"><i class="free"></i>free <i class="busy"></i>taken <i class="yours"></i>booked now</span>
+        </div>
+        <div id="calendar" class="calendar"></div>
+      </div>
+
+      <div class="card" aria-label="Call log">
+        <div class="card-head"><h2>Call log</h2><span id="logCount" class="muted">0 calls</span></div>
+        <ul id="log" class="log"><li class="empty">Finished calls appear here with the outcome and a transcript.</li></ul>
+      </div>
+    </section>
+  </main>
+
+  <section class="wrap how">
+    <h2>How the real version works</h2>
+    <div class="steps">
+      <div><b>1. Phone line</b><p>Callers dial your normal number. A telephony service (for example Twilio) streams the call audio.</p></div>
+      <div><b>2. Speech to text</b><p>The caller's speech is transcribed in real time.</p></div>
+      <div><b>3. AI brain</b><p>An LLM (OpenAI or Claude) answers from your own FAQ and documents, and calls tools to check and book your calendar.</p></div>
+      <div><b>4. Your tools</b><p>Bookings go to Google Calendar, call notes to your CRM or sheet, and urgent calls transfer to a person.</p></div>
+    </div>
+    <p class="note"><strong>About this demo:</strong> it runs entirely in your browser with a rule-based engine, so it needs no phone line or API keys. The production version replaces the engine with an LLM and a phone service. Calendar availability here is sample data.</p>
+  </section>
+
+  <footer class="wrap foot">
+    <p>Need a voice agent for your business? Message me on Upwork.</p>
+  </footer>
+
+  <script src="engine.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
