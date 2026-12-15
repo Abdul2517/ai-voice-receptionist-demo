@@ -104,6 +104,7 @@ h2 { margin: 0; font-size: 18px; }
 .steps p { margin: 6px 0 0; color: var(--muted); font-size: 14px; }
 .note { margin: 16px 0 0; padding: 12px 14px; border-left: 3px solid var(--amber); background: var(--panel); border-radius: 8px; color: var(--muted); font-size: 14px; }
 .foot { padding-top: 20px; padding-bottom: 40px; color: var(--muted); text-align: center; }
+.foot a { color: var(--green2); }
 
 @media (max-width: 900px) {
   .grid { grid-template-columns: 1fr; }
