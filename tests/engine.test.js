@@ -318,4 +318,41 @@ t("reschedule frees the old slot, keeps contact details, asks only for day and t
   assert.strictEqual(e.bookings().filter((x) => x.status === "booked").length, 1);
 });
 
+t("pain is treated as an emergency, also in the middle of a booking", () => {
+  assert(/emergency/.test(convo(["my tooth hurts"]).out[0].reply));
+  assert(/emergency/.test(last(convo(["book a cleaning", "actually my tooth hurts a lot"]).out).reply));
+  assert(/discomfort/.test(convo(["does whitening hurt?"]).out[0].reply));
+});
+
+t("common questions are answered, not rejected", () => {
+  const ask = (q) => convo([q]).out[0].reply;
+  assert(/not a person/.test(ask("are you a human?")));
+  assert(/Walk-ins/.test(ask("do you take walk ins?")));
+  assert(/30 minutes/.test(ask("how long does a cleaning take")));
+  assert(/010-2030/.test(ask("whats your number")));
+  assert(/I can book/.test(ask("what can you do")));
+});
+
+t("a question during a booking is answered and the booking continues", () => {
+  const r = last(convo(["book a cleaning", "where are you?"]).out).reply;
+  assert(/42 Market Street/.test(r) && /Which day/.test(r), r);
+});
+
+t("treatments not on the list get a check-up offer", () => {
+  const { out } = convo(["i want a root canal", "yes"]);
+  assert(/can't book root canal/.test(out[0].reply), out[0].reply);
+  assert(/Which day/.test(out[1].reply), out[1].reply);
+});
+
+t("part of day narrows the times, and a changed service is confirmed", () => {
+  const r = last(convo(["book a cleaning next monday", "morning"]).out).reply;
+  assert(!/catch/.test(r) && !/pm/.test(r), r);
+  assert(/changed to teeth whitening/.test(last(convo(["book a cleaning tomorrow at 12pm", "actually make it whitening"]).out).reply));
+});
+
+t("local and international numbers are kept as dialled", () => {
+  assert.strictEqual(parsePhone("03001234567"), "03001234567");
+  assert.strictEqual(parsePhone("+92 300 1234567"), "+923001234567");
+});
+
 console.log("\n" + n + " tests passed");

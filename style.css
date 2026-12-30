@@ -209,3 +209,14 @@ button.slot.yours:hover { background: var(--red); }
 .lead-status.ok { color: var(--green2); }
 .lead-status.bad { color: #fca5a5; }
 @media (max-width: 700px) { .lead { grid-template-columns: minmax(0, 1fr); } }
+
+/* phones: keep the header short so the call box is on the first screen */
+@media (max-width: 520px) {
+  .top-in { padding-top: 14px; padding-bottom: 12px; gap: 10px; }
+  .sub { margin-top: 6px; font-size: 14px; }
+  .badges { flex-wrap: nowrap; overflow-x: auto; max-width: 100%; padding-bottom: 4px; }
+  .badges button { flex: none; }
+  .chat { height: 260px; }
+  .chips { flex-wrap: nowrap; overflow-x: auto; }
+  .chips button { flex: none; }
+}

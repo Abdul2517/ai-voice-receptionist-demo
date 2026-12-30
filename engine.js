@@ -33,7 +33,7 @@
     price: /\b(price|prices|pricing|cost|costs|how much|fee|fees|charge|charges)\b/,
     services: /\b(services?|what do you (do|offer)|treatments?)\b/,
     insurance: /\b(insurance|insured|coverage|covered|payment|pay|credit card|cash)\b/,
-    emergency: /\b(emergency|urgent|swollen|swelling|bleeding|knocked out|broken tooth|toothache|tooth ache|severe pain|in pain)\b/,
+    emergency: /\b(emergency|urgent|swollen|swelling|bleeding|knocked out|broken tooth|toothache|tooth ache|severe pain|in pain|hurts|hurting|aching|sore tooth|painful|pain in|have pain|broke (my|a) tooth)\b/,
     human: /\b(human|real person|receptionist|manager|representative|operator|transfer me|front desk)\b|(speak|talk) (to|with) (a |an |the )?(person|someone|dentist|doctor|human|staff|team)/,
     callback: /\b(call me back|call back|callback|ring me back|phone me back)\b/,
     cancel: /\b(cancel|reschedule|call off)\b/,
@@ -97,8 +97,9 @@
       else if (WORD_DIGITS[w] !== undefined) digits += WORD_DIGITS[w];
     }
     if (digits.length < 7 || digits.length > 15) return null;
-    if (digits.length === 10) return "(" + digits.slice(0, 3) + ") " + digits.slice(3, 6) + "-" + digits.slice(6);
-    return "+" + digits;
+    if (digits.length === 10 && digits[0] !== "0" && !String(raw).includes("+")) return "(" + digits.slice(0, 3) + ") " + digits.slice(3, 6) + "-" + digits.slice(6);
+    const plus = /\+|\bplus\b/i.test(String(raw));
+    return (plus ? "+" : "") + digits;
   }
   /** Email from typed text or speech ("sara dot khan at gmail dot com"). */
   function parseEmail(raw) {
@@ -339,11 +340,41 @@
       return null;
     }
 
+    /* ----- common questions, answered both in and out of a booking ----- */
+    function faq(text) {
+      if (/\bare you (a |an )?(real )?(robot|bot|machine|computer|ai|human|real)\b|\bam i (talking|speaking) (to|with) (a |an )?(robot|bot|machine|computer|human|real person)\b/.test(text))
+        return { intent: "identity", reply: "I'm a virtual receptionist, not a person. If you'd rather talk to someone, say \"talk to a person\"." };
+      if (/\bwalk ?-?ins?\b|without an appointment/.test(text))
+        return { intent: "walkins", reply: "Walk-ins are welcome when there's a free slot, but booking ahead guarantees your time." };
+      if (/\bhow long\b|\bduration\b/.test(text)) {
+        const svc = parseService(text);
+        return { intent: "duration", reply: svc === "whitening" ? "Teeth whitening usually takes about an hour." : (svc ? "A " + CONFIG.services[svc].label + " usually takes about 30 minutes." : "Most visits take about 30 minutes, and whitening about an hour.") };
+      }
+      if (/\b(does|will|would|is)\b.*\b(hurt|painful)\b/.test(text))
+        return { intent: "comfort", reply: "Most patients feel little or no discomfort, and the dentist can numb the area if needed." };
+      if (/\b(your|clinic|office) (phone |contact )?number\b|\bhow (can|do) i (call|contact|reach) you\b/.test(text))
+        return { intent: "phone", reply: "Our number is " + CONFIG.phone + "." };
+      if (/\bwhat (can|do) you (do|help)\b|\bhow can you help\b|^help( me)?$/.test(text))
+        return { intent: "help", reply: "I can book, move or cancel appointments, take a callback request, and answer questions about services, prices, hours and location." };
+      if (RE.price.test(text)) return { intent: "prices", reply: priceAnswer(text) };
+      if (RE.hours.test(text) && !/\b(book|appointment)\b/.test(text)) return { intent: "hours", reply: hoursAnswer() };
+      if (RE.location.test(text)) return { intent: "location", reply: "We're at " + CONFIG.address + ", with free parking behind the building." };
+      if (RE.insurance.test(text)) return { intent: "insurance", reply: "We accept most major dental insurance plans, plus card and cash. Bring your insurance card to your visit." };
+      return null;
+    }
+    const UNLISTED = /\b(root canal|extraction|pull (a|my) tooth|tooth removed|wisdom (tooth|teeth)|implants?|crowns?|dentures?|veneers?)\b/;
+    const unlisted = (text) => {
+      const m = text.match(UNLISTED);
+      return m ? "I can't book " + m[0] + " directly, but the dentist can assess it at a check-up." : null;
+    };
+    const partOfDay = (text) => (text.match(/\b(morning|afternoon|evening)\b/) || [])[1] || null;
+
     /* ----- booking flow ----- */
     function fill(raw, text, b) {
       let parsedOther = false;
       const svc = parseService(text);
       if (svc) {
+        if (b.service && b.service !== svc) b.issue = "Sure, changed to " + CONFIG.services[svc].label + ".";
         b.service = svc;
         parsedOther = true;
       }
@@ -360,6 +391,13 @@
         parsedOther = true;
         b.time = Math.round(t / 30) * 30;
       }
+      const part = partOfDay(text);
+      if (part && t === null) {
+        b.part = part;
+        parsedOther = true;
+        if (b.expect === "phone" || b.expect === "consent" || b.expect === "email") b.part = null;
+      }
+      if (b.expect === "service" && !svc && unlisted(text)) b.issue = unlisted(text);
       const name = parseName(raw, b.expect === "name", parsedOther);
       if (name) b.name = name;
 
@@ -397,8 +435,9 @@
         }
       }
     }
-    function suggest(date) {
-      const f = freeSlots(date);
+    function suggest(date, part) {
+      let f = freeSlots(date);
+      if (part) f = f.filter((m) => (part === "morning" ? m < 12 * 60 : part === "afternoon" ? m >= 12 * 60 : m >= 16 * 60));
       if (!f.length) return [];
       const pick = [f[0], f[Math.floor(f.length / 2)], f[f.length - 1]];
       return [...new Set(pick)].map(fmtTime);
@@ -417,13 +456,19 @@
       }
       if (b.time === null) {
         b.expect = "time";
-        const sug = suggest(b.date);
+        let sug = suggest(b.date, b.part);
+        let note = "";
+        if (b.part && !sug.length && suggest(b.date).length) {
+          note = "I have nothing free in the " + b.part + " that day. ";
+          sug = suggest(b.date);
+        }
+        b.part = null;
         if (!sug.length) {
           b.date = null;
           b.expect = "day";
           return issue + "That day is fully booked. Which other day would you like?";
         }
-        return issue + "What time on " + longDay(b.date) + "? I have " + joinList(sug) + ".";
+        return issue + note + "What time on " + longDay(b.date) + "? I have " + joinList(sug) + ".";
       }
       if (!b.name) {
         b.expect = "name";
@@ -499,6 +544,10 @@
       };
       if (!text) return out("Sorry, I didn't hear anything. Could you say that again?", "silence");
 
+      // "are you a human?" is a question, not a request to be transferred
+      const common = faq(text);
+      if (common && common.intent === "identity") return out(common.reply + (s.booking ? " " + nextPrompt(s.booking, events) : ""), "identity");
+
       // human transfer always wins
       if (RE.human.test(text)) {
         const ctx = s.booking && s.booking.name ? " (caller: " + s.booking.name + (s.booking.phone ? ", " + s.booking.phone : "") + ")" : "";
@@ -538,11 +587,24 @@
           s.booking = null;
           return out("No problem, I've dropped that booking. Anything else I can help with?", "abort");
         }
-        fill(raw, text, s.booking);
-        return out(nextPrompt(s.booking, events), "book");
+        if (RE.emergency.test(text) && !(common && common.intent === "comfort")) {
+          s.booking = null;
+        } else {
+          const expect = s.booking.expect;
+          const open = expect === "service" || expect === "day" || expect === "time" || expect === "name" || /\?/.test(raw);
+          // answer the question, then carry on with the booking where it was
+          if (common && open && !parseDay(text) && parseTime(text, false) === null) {
+            const own = common.intent === "prices" && !parseService(text) && s.booking.service;
+            if (own) common.reply = "Our " + CONFIG.services[own].label + " is " + CONFIG.services[own].price + ".";
+            s.booking.issue = common.reply.replace(/ Would you like[^?]*\?$/, "");
+            return out(nextPrompt(s.booking, events), common.intent);
+          }
+          fill(raw, text, s.booking);
+          return out(nextPrompt(s.booking, events), "book");
+        }
       }
 
-      if (RE.emergency.test(text)) {
+      if (RE.emergency.test(text) && !(common && common.intent === "comfort")) {
         s.pending = "transfer";
         s.pendingEmergency = true;
         return out("I'm sorry to hear that. For a dental emergency I can connect you to our on-call dentist right now. Shall I transfer you?", "emergency");
@@ -588,18 +650,32 @@
         return out("I can only change bookings made during this call. Would you like me to transfer you to the front desk?", "cancel");
       }
 
-      if (RE.price.test(text)) return out(priceAnswer(text), "prices");
-
       const svc = parseService(text);
+      const fresh = (service) => ({ service, date: null, time: null, name: null, phone: null, consent: null, email: undefined, expect: null, issue: null });
+
+      // "yes" after offering a check-up for a treatment we can't book directly
+      if (s.pending === "checkup") {
+        s.pending = null;
+        if (RE.yes.test(text) && !RE.no.test(text)) {
+          s.booking = fresh("checkup");
+          fill(raw, text, s.booking);
+          return out(nextPrompt(s.booking, events), "book");
+        }
+        if (RE.no.test(text)) return out("No problem. Is there anything else I can help with?", "decline");
+      }
+      if (!svc && unlisted(text)) {
+        s.pending = "checkup";
+        return out(unlisted(text) + " Would you like to book one?", "services");
+      }
+
+      if (common) return out(common.reply + (common.intent === "hours" ? " Would you like to book an appointment?" : ""), common.intent);
+
       if (RE.book.test(text) || svc || parseDay(text) || parseTime(text, false) !== null) {
-        s.booking = { service: null, date: null, time: null, name: null, phone: null, consent: null, email: undefined, expect: null, issue: null };
+        s.booking = fresh(null);
         fill(raw, text, s.booking);
         return out(nextPrompt(s.booking, events), "book");
       }
 
-      if (RE.hours.test(text)) return out(hoursAnswer() + " Would you like to book an appointment?", "hours");
-      if (RE.location.test(text)) return out("We're at " + CONFIG.address + ", with free parking behind the building.", "location");
-      if (RE.insurance.test(text)) return out("We accept most major dental insurance plans, plus card and cash. Bring your insurance card to your visit.", "insurance");
       if (RE.services.test(text)) return out("We offer cleanings, check-ups, whitening, fillings and braces consultations. Would you like to book one?", "services");
       if (RE.thanks.test(text) && !RE.greeting.test(text)) return out("You're welcome! Is there anything else I can help with?", "thanks");
       if (RE.bye.test(text)) return out("Thank you for calling " + CONFIG.business + ". Have a great day. Goodbye!", "bye");
