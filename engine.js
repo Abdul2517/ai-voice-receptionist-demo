@@ -484,7 +484,7 @@
       }
       if (b.email === undefined) {
         b.expect = "email";
-        return issue + "Would you like them by email too? Say your email address, or say no.";
+        return issue + "Would you like them by email too? Say your email address, or say no. This is a demo, so a real address is sent to its developer, who may contact you.";
       }
       // complete: book it
       const rec = makeRecord(b);
@@ -690,6 +690,13 @@
       return out("Sorry, I didn't catch that. I can book appointments, take a callback request, and answer questions about hours, prices, location and insurance.", "fallback");
     }
 
+    // a new phone call must not continue the last caller's half-finished booking or question
+    function newCall() {
+      s.booking = s.callback = s.pending = null;
+      s.pendingEmergency = false;
+      s.misses = 0;
+    }
+
     // cancel a booking straight from the calendar
     function cancelSlot(date, m) {
       return cancelRecord(dayKey(date), m, "from the calendar");
@@ -754,6 +761,7 @@
 
     return {
       handle,
+      newCall,
       calendar,
       cancelSlot,
       bookings,

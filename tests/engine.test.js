@@ -355,4 +355,10 @@ t("local and international numbers are kept as dialled", () => {
   assert.strictEqual(parsePhone("+92 300 1234567"), "+923001234567");
 });
 
+t("a new call does not continue the last call's half-finished booking", () => {
+  const { e } = convo(["book a cleaning"]);
+  e.newCall();
+  assert(/How can I help/.test(e.handle("hello").reply));
+});
+
 console.log("\n" + n + " tests passed");

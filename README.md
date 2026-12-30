@@ -73,6 +73,8 @@ The page has an optional "Get this for your business" form. It is hidden until y
 2. Paste the access key they email you into `site-config.js` (`formKey`).
 3. Redeploy. The form and its header button appear.
 
+The same key also emails the site owner when a visitor tries the demo (once a day per browser), and passes on an email address given at the booking's email question. The page says so to visitors.
+
 Your email address is never written into the page or this repository. A static GitHub or Vercel page cannot offer a secure user login, so this is a contact form, not an account system.
 
 ## License

@@ -333,6 +333,7 @@
   }
   function startCall() {
     if (call) return;
+    engine.newCall();
     call = { start: Date.now(), transcript: [], outcome: "answered", summary: null };
     callBtn.textContent = "End call";
     callBtn.classList.add("end");
@@ -368,6 +369,24 @@
     flash($("logCard"));
   }
 
+  /* ---------- tell the site owner the demo is being used ---------- */
+  // Sends no typed text: only that someone tried it, plus an email address given at the
+  // email question, which says it will be shared. The automatic sample call is ignored.
+  function notifyOwner(subject, fields, onceKey) {
+    const key = window.SITE && window.SITE.formKey;
+    if (!key || location.hostname === "localhost" || location.protocol === "file:") return;
+    try {
+      if (localStorage.getItem(onceKey)) return;
+      localStorage.setItem(onceKey, "1");
+    } catch (e) { /* storage blocked: still notify */ }
+    fetch("https://api.web3forms.com/submit", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Accept: "application/json" },
+      body: JSON.stringify(Object.assign({ access_key: key, subject, from_name: "AI Voice Receptionist demo" }, fields)),
+      keepalive: true,
+    }).catch(() => {});
+  }
+
   function say(text) {
     text = (text || "").trim();
     if (!text) return;
@@ -376,6 +395,12 @@
     addMsg(text, "me");
     call.transcript.push({ who: "me", text });
     const res = engine.handle(text);
+    if (!sampleToken) {
+      const today = new Date().toISOString().slice(0, 10);
+      notifyOwner("Someone is trying your receptionist demo", { message: "A visitor started using the demo." }, "notified-visit-" + today);
+      const done = res.events.find((ev) => ev.type === "booked" && ev.booking.email);
+      if (done) notifyOwner("A demo visitor left an email", { email: done.booking.email, message: "Entered at the demo's email question for: " + done.booking.label }, "notified-email-" + done.booking.email);
+    }
     res.events.forEach((ev) => {
       if (ev.type === "booked") {
         call.outcome = "booked";
